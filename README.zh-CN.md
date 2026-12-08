@@ -37,6 +37,8 @@ python verification/smoke.py runs/smoke
 
 ## 数据与划分
 
+仓库在 `data_preprocess/` 下保留了完整的预处理数据。克隆后安装 Git LFS 并运行 `git lfs pull`，即可取得 SleepEDF 的三个 PT 文件。下方 Release 包按训练指南所需路径整理了输入和 AE 权重。
+
 CPU 示例会自行创建输入。要运行三套真实数据的训练，在仓库根目录下载并解压配套输入包（约 699 MB）：
 
 ```sh

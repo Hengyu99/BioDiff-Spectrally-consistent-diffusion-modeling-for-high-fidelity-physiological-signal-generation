@@ -21,6 +21,9 @@ Checkpoints*/
 *.dat
 *.atr
 *.hea
-/data_preprocess/*/data_files/
-/data_preprocess/ecg/mit-bih-arrhythmia-database-1.0.0/
 /ACCEPTANCE.md
+!/data_preprocess/**/*.pt
+!/data_preprocess/**/*.csv
+!/data_preprocess/**/*.dat
+!/data_preprocess/**/*.atr
+!/data_preprocess/**/*.hea

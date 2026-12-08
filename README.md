@@ -35,6 +35,8 @@ The example uses one optimization step and two reverse diffusion steps. Look for
 
 ## Train on real data
 
+The repository also includes the complete preprocessing datasets under `data_preprocess/`. Install Git LFS and run `git lfs pull` after cloning to retrieve the three SleepEDF PT files. The release bundle below places the training inputs and AE weights at the paths used by the training guide.
+
 Download the training inputs (about 699 MB) and extract them at the repository root.
 
 ```sh
