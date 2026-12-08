@@ -98,3 +98,10 @@ python verification/reference.py . generation classification "$BD_RUN/final-refe
 python -m compileall -q classification generation verification pipeline data_preprocess
 python "$BD_RUN/regression_check.py"
 ```
+
+## 生成后的两个分类入口与教程整理
+
+- 生成、TS-TCC 与 EEGNet 接受同一批训练波形。新的 Epilepsy 验收把生成数组逐元素与增强 PT 尾部比较，核对条件类别和原始训练前缀，再对两份测试预测核对行数与真值顺序。本地 CPU 短流程实测 32 条原始训练波形加 16 条新生成波形，两个分类入口各输出 200 条测试预测。
+- 图 10 / 表 5 的 EEGNet 候选有两份。DTS/EEGNet-main 面向多通道运动想象；DTS/分类病理/EEGNet.ipynb 明确选择 Epilepsy、100p，使用单通道 EEGNetForSignal。新入口采用后者，模型参数和前向计算沿用原类。原实验读伪标签 MAT、分层切分并报告 weighted-F1；本仓库新入口在固定 BioDiff PT 上训练、验证、测试，并同时报告 macro-F1。未发现足以认定图 10 每个点或表 5 对应这份训练入口的逐种子清单。工作区所附多通道实现的版权声明保存在 [EEGNet-LICENSE](third_party/EEGNet-LICENSE)；作者适配部分随本仓库作者许可待定。
+- 原三本数据集 Tutorial 的训练与采样现由 generation/run.py 负责，数组评价由 evaluation/quality.py 负责。原 Sleep-loss-analyze 的 12 组 β/γ 和 5 组 reg_weight 设定迁入 evaluation/sleep_sensitivity.py。原 Notebook 手填的柱图数据不作为测量输出。清理前版本可从 a7f3010 查阅。
+- 原 Tutorial 的 DTW 将 [N,L,1] 取为 [:,0,:]，结果无法解释为整段波形 DTW；Sleep 敏感性评估用每项 200 对，单数据集教程分别用 1000/1000/1400 对。修正建议是另行报告按完整时间轴重算的结果。当前入口保留历史计算。

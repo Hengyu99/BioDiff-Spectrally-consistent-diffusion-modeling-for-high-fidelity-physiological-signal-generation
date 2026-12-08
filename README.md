@@ -25,7 +25,7 @@ BioDiff 用少标签分类器为训练信号生成伪标签，按类别训练扩
 
 ## 最短可运行示例
 
-在仓库根目录执行以下命令。CPU 验收环境为 macOS arm64、Python 3.9 和 PyTorch 2.0.1。例子用程序生成的波形、一个分类训练轮次、一个生成器优化步和两个扩散时间步，经过与正式实验相同的 Python 入口。工作目录必须是新目录。结果包括中间 PT、MAT、生成器和 EMA 检查点、生成数组、增强分类器、逐样本预测和报告。
+在仓库根目录执行以下命令。CPU 验收环境为 macOS arm64、Python 3.9 和 PyTorch 2.0.1。例子用程序生成的波形、一个分类训练轮次、一个生成器优化步和两个扩散时间步，经过与正式实验相同的 Python 入口。工作目录必须是新目录。结果包括中间 PT、MAT、生成器和 EMA 检查点、生成数组、增强后的 TS-TCC 和 EEGNet、两套逐样本预测和报告。
 
 ```sh
 python3.9 -m venv .venv
@@ -36,7 +36,13 @@ python verification/reference.py . generation classification runs/smoke/referenc
 python verification/recompute.py runs/smoke/experiments/Epilepsy_5p_aug --mode ft_5p
 ```
 
-最后一条读取短流程增强分类器的测试预测。正式统计时只传入同一实验条件的种子目录。真实运行可以使用 CUDA。论文记载 PyTorch 1.10、RTX 3090。作者远端已有环境清单的磁盘版本在 [remote-requirement.txt](verification/remote-requirement.txt)，其中含原上游项目的可选依赖。
+短流程把 16 条新生成信号追加到 32 条少标签训练信号后，分别训练 TS-TCC 和 EEGNet。脚本逐行核对生成波形和条件标签，并检查两个分类器在同一 200 条测试信号上的输出。换成真实 Epilepsy CSV 并执行 YAML 的全部 500 个反向时间步可运行以下命令。该验证保留一个生成优化步和每阶段一个分类 epoch；正式训练使用下文的 YAML 和分类配置。
+
+```sh
+python verification/smoke.py runs/epilepsy-check --epilepsy-csv raw/epilepsy_data.csv --device cuda --full-diffusion
+```
+
+最后一条 `recompute.py` 命令读取短流程增强分类器的测试预测。正式统计时只传入同一实验条件的种子目录。真实运行可以使用 CUDA。论文记载 PyTorch 1.10、RTX 3090。作者远端已有环境清单的磁盘版本在 [remote-requirement.txt](verification/remote-requirement.txt)，其中含原上游项目的可选依赖。
 
 ## 数据与划分
 
@@ -100,17 +106,35 @@ python verification/recompute.py classification/experiments_logs/Epilepsy_5p_aug
 
 实验输出位于 `<experiment>/<run>/<mode>_seed_<seed>/`，包含 saved_models、labels 和分类报告。逐种子命令分别运行 123–127，再对同一条件汇总。生成增强历史文件对应 100p 路径；以上 5% 命令说明可执行的数据流，与历史产物的对应程度见验收记录。
 
+### 用 EEGNet 比较原始训练集和增强训练集
+
+从根目录运行。两次训练只替换训练 PT，验证集、测试集、种子和检查点选择规则相同。输出目录须为新目录；每次输出最佳验证检查点、逐条测试预测、accuracy、macro-F1 与 weighted-F1。SleepEDF 使用解码回 3000 点波形后的增强 PT。
+
+```sh
+for set in train_5perc train_5perc_Ours; do
+  python classification/eegnet.py --dataset Epilepsy --train "data/Epilepsy/${set}.pt" \
+    --val data/Epilepsy/val.pt --test data/Epilepsy/test.pt \
+    --seed 123 --output "runs/eegnet/${set}" || exit 1
+done
+```
+
+模型取自 DTS 的单通道 `EEGNetForSignal`。原 Notebook 对 MAT 重切 70/15/15 并按 Non_Epilepsy、Epilepsy 编号；增强实验沿用 BioDiff 预先划分的 PT 和其中的数字标签（Epilepsy=0）。逐样本 Z-score、逆频率抽样、加权交叉熵和按验证准确率选权重沿用原训练流程。模型来源和历史验证范围见[验收记录](ACCEPTANCE.md)。
+
+分类目录还提供 Diff-TCC 工作区实际运行的 TS-TCC 自监督预训练、少标签微调和伪标签流程。该分支中的 CA-TCC 监督对比损失已被原作者注释；名为 SupCon 的模式实际执行交叉熵。论文 §4 的 TS-TCC、图 10 的 EEGNet 以及表 5 的 CA-TCC 基线应分别引用。
+
 ## 论文实验入口
 
 | 方法或图表 | 新仓库中的入口 |
 |---|---|
 | 图 1–2，Bio-Decompose 和 ASL | `generation/Models/interpretable_diffusion/{transformer,gaussian_diffusion}.py` |
-| 表 2、图 5，生成与质量评估 | `generation/run.py`；同目录 `Tutorial_0-{Sleep,Epilepsy,ECG}.ipynb` 中的 Context-FID、DTW、PSD 与静态对照单元 |
-| 图 3、图 8，损失对照与敏感性 | `focal-question.ipynb` 使用原 SLEEP/SleepEDF_100p 下的 samples、l1、l2、focal。`Tutorial_0-Sleep-loss-analyze.ipynb` 保留原循环和保存目录 |
+| 表 2、图 5，生成与质量评估 | `generation/run.py`；`cd generation && python -m evaluation.quality Epilepsy REAL.npy GENERATED.npy`。支持 PSD、历史 DTW、Context-FID 和 PCA/t-SNE/KDE |
+| 图 3、图 8，损失对照与敏感性 | `focal-question.ipynb` 使用原 SLEEP/SleepEDF_100p 下的 samples、l1、l2、focal。`cd generation && python -m evaluation.sleep_sensitivity --help`。train 执行两组网格，evaluate 从生成数组写指标 CSV，plot 从 CSV 绘图 |
 | 图 6，ECG QRS | `cd generation && python -m evaluation.ecg_qrs`；读取 ECG/ECG_{N,S,V,F,Q} 中的 samples 和 ddpm_fake_ecg.npy，输出 CSV 与模板图 |
 | 图 7，Epilepsy spike | `generation/癫痫病理检测.ipynb`；`verification/figure7.py` 从已有逐样本记录重算 |
 | 表 3，Sleep-EDF 频带 | `cd generation && python -m evaluation.sleep_band_power`；读取 SLEEP/sleep_{n1,n2,n3,rem,w} 及 AE.pth，输出各阶段的频带与 PSD 统计 |
 | 表 4，消融 | 现有配置和代码只确定当前变体。五行消融缺少逐行代码快照与权重映射 |
-| 图 4、9–10、表 5，少标签实验 | `classification/main.py`、`pipeline/`、`verification/recompute.py`；表 5 的最终运行归属待核对 |
+| 图 4、9–10、表 5，少标签实验 | `classification/main.py`、`classification/eegnet.py`、`pipeline/`、`verification/recompute.py`；表 5 的最终运行归属待核对 |
 
-原评估 Notebook 从 generation 目录打开，按对应实验选取单元格和类目录。部分绘图单元含作者录入的汇总数值。安装可选的 `requirements-evaluation.txt` 后使用，Context-FID 沿用原 TS2Vec 的 CUDA 设备 0。各论文图表的验证层级和发布许可待定项见 [验收记录](ACCEPTANCE.md)。
+质量评估使用生成目录下的 `samples/*_norm_truth_*_train.npy` 与 `generated.npy`，均为 [N,L,1]。历史教程的 DTW 对三维输入取 `[:,0,:]`，在该布局下实际只比较首个时间点。为便于复核，`--metric dtw` 保留这个历史定义。Sleep 的 PSD 对 128 维编码计算；对解码波形的频带分析使用上表的 sleep_band_power。安装可选的 `requirements-evaluation.txt` 后运行评估，Context-FID 使用 CUDA 设备 0。
+
+四本开发用 Tutorial 已退出当前工作树。需要核对原始单元、手填数值和试验图时，可从提交 `a7f3010` 或原 DTS 工作区查阅。
