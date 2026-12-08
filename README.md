@@ -1,19 +1,14 @@
 # BioDiff
 
-English · [简体中文](README.zh-CN.md)
-
 **BioDiff: Spectrally consistent diffusion modeling for high-fidelity physiological signal generation**
 
 Hengyu Dai¹, Hongwei Ding¹, Yanxin Zhang, Changzeng Fu, Jie Yang, Mohamad Sawan, and Shiqi Zhao (corresponding author). ¹ Equal contribution.
 
-*Expert Systems With Applications*, **334** (2027), 134824. Published online October 21, 2026. [Paper](https://doi.org/10.1016/j.eswa.2026.134824)
+*Expert Systems With Applications*, **334** (2027), 134824. Published online October 21, 2026.
 
-BioDiff generates single-channel EEG and ECG waveforms. Physiological signals concentrate much of their energy at low frequencies, yet short events such as epileptic spikes also depend on high-frequency detail. BioDiff addresses this imbalance in the decoder and training objective.
+[Paper](https://doi.org/10.1016/j.eswa.2026.134824) · [CPU quick start](#cpu-quick-start) · [Real-data training](#real-data-training) · [简体中文](README.zh-CN.md)
 
-- **Bio-Decompose** gates Fourier coefficients of projected decoder features to reconstruct an oscillatory component, then subtracts it from a second projection to estimate the baseband trend. [Decoder](generation/Models/interpretable_diffusion/transformer.py) · [Decomposition](generation/Models/interpretable_diffusion/bio_decompose.py)
-- **Amplitude-Spectrum Loss (ASL)** compares the predicted clean signal with its target in the time domain and through the real and imaginary FFT components, with diffusion-timestep weighting. [Loss implementation](generation/Models/interpretable_diffusion/amplitude_spectrum_loss.py) · [Configurations](generation/Config)
-
-## Quick start
+## CPU quick start
 
 From the repository root, use Python 3.9 and a fresh output directory. The CPU example creates synthetic Epilepsy-format input, preprocesses it, assigns pseudo-labels, trains the diffusion model, samples from its EMA checkpoint, and trains TS-TCC and EEGNet.
 
@@ -33,24 +28,31 @@ The example uses one optimization step and two reverse diffusion steps. Look for
 | Augmented labeled subset | `data/Epilepsy/train_5perc_Ours.pt` |
 | TS-TCC and EEGNet predictions and targets | `experiments/Epilepsy_5p_aug/run1/ft_5p_seed_123/labels/` and `eegnet/labels/` |
 
-## Train on real data
+## Real-data training
 
-The repository also includes the complete preprocessing datasets under `data_preprocess/`. Install Git LFS and run `git lfs pull` after cloning to retrieve the three SleepEDF PT files. The release bundle below places the training inputs and AE weights at the paths used by the training guide.
-
-Download the training inputs (about 699 MB) and extract them at the repository root.
+Extract the release bundle (about 699 MB) at the repository root. It supplies all three datasets and the AE weights at the paths used by the training guide.
 
 ```sh
 curl -fL --retry 3 -o BioDiff-training-inputs.zip https://github.com/Hengyu99/BioDiff-Spectrally-consistent-diffusion-modeling-for-high-fidelity-physiological-signal-generation/releases/download/v1.0.0/BioDiff-training-inputs.zip
 unzip -n BioDiff-training-inputs.zip
 ```
 
-| Dataset | Released inputs | Representation |
+| Dataset | Training inputs after extraction | Signal representation |
 |---|---|---|
-| [Epilepsy](https://archive.ics.uci.edu/dataset/388/epileptic+seizure+recognition) | CSV under `raw/` | 178-point EEG, seizure or non-seizure |
-| [MIT-BIH](https://physionet.org/content/mitdb/1.0.0/) (`ECG`) | Waveforms, headers and beat annotations under `raw/` | 300 samples per beat, lead MLII |
-| [Sleep-EDF](https://physionet.org/content/sleep-edfx/) (`SleepEDF`) | Three PT splits under `data/SleepEDF/` and `data/generation/SleepEDF/AE.pth` | 3,000 EEG samples per epoch, encoded to 128 dimensions |
+| [Epilepsy](https://archive.ics.uci.edu/dataset/388/epileptic+seizure+recognition) | `raw/epilepsy_data.csv` | 178-point EEG |
+| [MIT-BIH (ECG)](https://physionet.org/content/mitdb/1.0.0/) | `raw/mit-bih-arrhythmia-database-1.0.0/` | Lead MLII, 300 samples per beat |
+| [Sleep-EDF](https://physionet.org/content/sleep-edfx/) | `data/SleepEDF/{train,val,test}.pt` · `data/generation/SleepEDF/AE.pth` | 3,000 EEG samples → 128 latent dimensions |
+
+The [preprocessing directory](data_preprocess/) also contains the full datasets in their original project layout. In a Git clone, use `git lfs pull` to retrieve its three SleepEDF PT files.
 
 Follow the shell commands in the [training guide](data/README.md) to choose a dataset and label budget. The Figure 4 pipeline pretrains TS-TCC on the training signals, fine-tunes it on the labeled subset, and exports pseudo-labels. Each diffusion run trains on one class key in the resulting MAT file. Generated waves receive that class label and are appended to the original labeled subset for downstream classification. Sleep-EDF uses the same AE weights for encoding and decoding.
+
+## Method
+
+BioDiff generates single-channel EEG and ECG waveforms. Physiological signals concentrate much of their energy at low frequencies, yet short events such as epileptic spikes also depend on high-frequency detail. BioDiff addresses this imbalance in the decoder and training objective.
+
+- **Bio-Decompose** gates Fourier coefficients of projected decoder features to reconstruct an oscillatory component, then subtracts it from a second projection to estimate the baseband trend. [Decoder](generation/Models/interpretable_diffusion/transformer.py) · [Decomposition](generation/Models/interpretable_diffusion/bio_decompose.py)
+- **Amplitude-Spectrum Loss (ASL)** compares the predicted clean signal with its target in the time domain and through the real and imaginary FFT components, with diffusion-timestep weighting. [Loss implementation](generation/Models/interpretable_diffusion/amplitude_spectrum_loss.py) · [Configurations](generation/Config)
 
 ## Paper experiments
 
@@ -66,7 +68,11 @@ Table 2 reports the following generation metrics (lower is better). [Evaluation 
 - **Components and losses.** Figure 3 compares [loss functions](generation/evaluation/sleep_loss_comparison.py) and Figure 8 examines [loss hyperparameter sensitivity](generation/evaluation/sleep_sensitivity.py). The mapping from Table 4 ablations to historical checkpoints remains incomplete.
 - **Label budgets.** Figure 9 compares 5% and 10%. Figure 10 covers 1%, 5%, 10%, 50%, 75%, and 100%. Table 5 compares semi-supervised methods at 1% and 5%. [TS-TCC](classification/main.py) · [EEGNet](classification/eegnet.py)
 
+### Repository validation
+
 The repository was exercised end to end on all three datasets at 5% labels with seed 123. Metrics were recomputed from predictions for both classifiers before and after augmentation. For this seed, augmentation improved macro-F1 for both Epilepsy classifiers and reduced it for ECG EEGNet and Sleep-EDF TS-TCC. The [training guide](data/README.md) describes the inputs and supported modes for other budgets.
+
+The generator builds on Diffusion-TS, and the classification pipeline builds on TS-TCC / CA-TCC. Licensing for the BioDiff authors’ code and some third-party components is pending clarification. [Third-party sources](third_party) · [Generator license](generation/LICENSE)
 
 ## Citation
 
@@ -81,5 +87,3 @@ The repository was exercised end to end on all three datasets at 5% labels with 
   doi     = {10.1016/j.eswa.2026.134824}
 }
 ```
-
-The generator builds on Diffusion-TS, and the classification pipeline builds on TS-TCC / CA-TCC. Licensing for the BioDiff authors’ code and some third-party components is pending clarification. [Third-party sources](third_party) · [Generator license](generation/LICENSE)
