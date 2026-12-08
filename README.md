@@ -35,6 +35,15 @@ python verification/smoke.py runs/smoke
 
 ## 数据与划分
 
+CPU 示例会自行创建输入。要运行三套真实数据的训练，在仓库根目录下载并解压配套输入包（约 699 MB）：
+
+```sh
+curl -fL --retry 3 -o BioDiff-training-inputs.zip https://github.com/Hengyu99/BioDiff/releases/download/v1.0.0/BioDiff-training-inputs.zip
+unzip -n BioDiff-training-inputs.zip
+```
+
+解压后，Epilepsy CSV 和 MIT-BIH 记录位于 `raw/`，SleepEDF 的三个 PT 划分位于 `data/SleepEDF/`，配套权重位于 `data/generation/SleepEDF/AE.pth`。接下来按[训练指南](data/README.md)选择数据集和标注比例。
+
 | 数据集 | 从哪里开始 | 分类波形 / 生成表示 |
 |---|---|---|
 | Epilepsy | [UCI Epileptic Seizure Recognition](https://archive.ics.uci.edu/dataset/388/epileptic+seizure+recognition) 的 CSV | 178 点 EEG，癫痫 / 非癫痫 |
@@ -75,4 +84,4 @@ python verification/smoke.py runs/smoke
 }
 ```
 
-生成器沿用 Diffusion-TS，分类流程沿用 TS-TCC / CA-TCC。BioDiff 作者代码许可、部分第三方组件以及真实数据和权重的分发条件待确认。[第三方来源](third_party) · [生成端随附许可](generation/LICENSE)
+生成器沿用 Diffusion-TS，分类流程沿用 TS-TCC / CA-TCC。BioDiff 作者代码许可、部分第三方组件许可待确认。[第三方来源](third_party) · [生成端随附许可](generation/LICENSE)
