@@ -1,0 +1,81 @@
+# 版本对照与验收记录
+
+## 工作区和版本依据
+
+2026-12-08 在作者已连接的 VS Code Remote-SSH 窗口对三个目录分别执行 `pwd -P`、目录枚举及 `git --no-optional-locks status -sb`。三个路径分别为 `/root/DTS`（模型、配置、Notebook、生成结果、权重）、`/root/Diff-TCC`（预处理、划分、增强 PT、分类代码、运行快照与预测）、`/root/BioDiff`（data、data_preprocess、requirement.txt）。三个目录均返回 “not a git repository”。没有可引用的 commit 或可计算的 dirty diff。VS Code 标示一个未保存的编辑项；整理依据为磁盘版本。源工作区未写入。本地交付目录起初仅有 .git，main 无提交。桌面其他目录与 ZIP 未用作代码来源。
+
+| 论文对应 | 原始入口与证据 | 迁移选择 |
+|---|---|---|
+| 图 1–2，Bio-Decompose | 三套 DTS/Config YAML 均实例化 Diffusion_TS。Transformer → Decoder → DecoderBlock 调用 FourierLayer；默认 gate。来自 Transformer 的两个投影分别为 x1、x2，高频 season 由 x2 得到，低频使用 trend_map(x1-season) | `generation/Models/interpretable_diffusion/transformer.py`。保留已注册的 TrendBlock 参数以保持 state_dict 结构；其 forward 不在当前主分支上 |
+| 式 13–17，Amplitude-Spectrum Loss | 对应三份 YAML 的 weighted_focal_l1、use_ff、β=0.3、γ=1.5。gaussian_diffusion.py 的 _train_loss 计算 x0 重建、时域误差、FFT 实部与虚部误差及时间步权重 | `generation/Models/interpretable_diffusion/gaussian_diffusion.py`，未把方法名另造为一个模型类 |
+| 生成训练、采样及表 2 | Tutorial_0 三本 Notebook 的实际代码分别调用 build_dataloader、Trainer.train、Trainer.sample，写 ddpm_fake_*.npy。dataset 来自 Utils/Data_utils/real_datasets.py；独立 Epilepsy_dataset.py 没有被 YAML 引用。DTS/main.py 依赖磁盘清单中缺少的 engine.logger | `generation/run.py` 与三份原 YAML。保留 EMA、采样整批进位及反归一化。Notebook 的输出目录（如 epilepsy_asr_nogate）和当前 gate 默认值并不唯一对应 |
+| 图 4 伪标签 | Diff-TCC/main.py 加载 ft 检查点；trainer.gen_pseudo_labels 对 train_dl 做 softmax/argmax 并保存 pseudo_train_<p>.pt。DTS/Data/datasets/生成MAT文件.ipynb 按标签布尔索引导出；Epilepsy 单元为注释版本；三类历史 MAT 均存在 | `classification/main.py`、`pipeline/pseudo_to_mat.py`。原入口固定加载 ft_5p；新增显式比例选择，默认仍为 5p。SupCon 另有固定 ft_1p 和 pseudo_train_data.pt 的约定，未经论文运行认证 |
+| 图 4 增强，图 9 少标签分类 | Diff-TCC/data/Untitled.ipynb 活动合并单元使用 samples/labels、permute、Sleep AE 和固定类别。Ours/<dataset>_1p/run1/model_files 的八份快照分别与现存对应文件逐字节相符（三个数据集均核对）。Ours 后缀由快照加载器实际选取 | `pipeline/augment.py` 读取训练时记录的类别；`classification/` 保留分类流程。原 data/merge_data.py 是另一候选，使用 x/y 或回退零标签，与保存字典、逐类核查不符 |
+| 图 3、6–8、表 3 | SLEEP 内含损失变体生成输出。DTS/Untitled.ipynb 第 4 和第 6 个单元分别计算睡眠频带和 ECG QRS，后续画图单元直接录入数值。癫痫病理检测.ipynb 与 evaluation_results_癫痫 记录 Top-20 | 按 README 中独立的 evaluation 脚本和 Notebook 读取。图 6、7 的数值核对见下 |
+| 表 4、图 10、表 5 | 有部分命名为消融的目录、分类启动命令、逐种子 Ours 预测；现有快照不能唯一确定各行的完整模型、50%/75% 的历史索引或最终表 5 运行 | 保留可运行的元件与证据强度，待作者补最终运行清单 |
+
+## 划分、条件与泄漏检查
+
+下表按存档 train.pt / val.pt / test.pt 计数。每个少标签文件以 train.pt 的样本数为分母取 floor。对存档的 1%、5%、10% 子集逐行比较张量字节，三个数据集的每个子集样本都唯一匹配训练行。每份增强 PT 的原始前缀和标签逐项一致。原始张量没有受试者 ID，完全相同的波形可用来识别重叠；不能据此排除同一受试者出现在两个集合。
+
+| 数据集 | 训练 / 验证 / 测试 | 三个少标签计数 | 实际划分证据 |
+|---|---:|---:|---|
+| Epilepsy | 7360 / 1840 / 2300 | 73 / 368 / 736 | CSV 行，先切 20% 测试，再切余下的 20% 验证，64/16/20。逐时间点 MinMax 在切分前 fit，包含测试统计 |
+| ECG | 59796 / 14950 / 18687 | 597 / 2989 / 5979 | 预处理按 MLII 心拍汇总、打乱并切 64/16/20，记录 ID 未传给 train_test_split。按列 MinMax 在切分前 fit。原映射先 upper()，字典有重复 j；大小写符号的生效类别需作者核对 |
+| SleepEDF | 25612 / 7786 / 8910 | 256 / 1280 / 2561 | 预处理从现成 train.pt 抽 epoch。当前三个文件的各自来源、受试者划分和更上游的归一化统计无清单可证。备选 split_k-fold_and_few_labels.ipynb 当前 n_folds=1，使训练文件补集为空，输出名也不匹配 |
+
+论文 §4.2 记载 60/20/20，并对 SleepEDF 和 ECG 按受试者切分。三个当前分类测试集与各自 train.pt 完全相同的行均为 0。已保存的少标签索引用张量回查恢复在远端私有验收材料中；读者持有划分时可重建。当前伪标签入口只遍历训练加载器，三个分类 data 子目录均缺原始中间 pseudo*.pt。仅凭该入口不能断言旧 MAT 如何生成。
+
+**ECG 有实测测试集重叠。** 对 100p MAT 各类别展平、统一 float32 后逐行匹配当前分类测试集。N、S、V、F、Q 的命中数分别为 10665/53230、270/1368、918/4510、144/676、3/12。历史增强生成器的 F 类 ground_truth 与 MAT 中 F 的顺序和数值完全一致。这使当前存档组合无法支持“生成器没有见过测试波形”的结论，具体论文运行仍需当时的测试文件指纹。Epilepsy 两个 MAT 键和 SleepEDF 五个 MAT 键均全部命中当前训练集，测试命中数均为 0。
+
+| 增强集 | DTS 中与 Diff-TCC 的 Ours/gen_*.npy 逐元素相同的文件 | 条件与实测 |
+|---|---|---|
+| Epilepsy | EPILEPSY/CA-100p/ddpm_fake_epilepsy.npy | 1456 条源输入与 MAT 的 Epilepsy 键精确相同；每个少标签比例追加 2001 条标签 0 |
+| ECG | ECG/ECG-100p/ddpm_fake_ecg.npy | 676 条源输入精确对应 F；每个比例追加 1001 条标签 3。磁盘 YAML 所指的数据加载器当前默认 Q |
+| SleepEDF | SLEEP/SleepEDF_100p/focal/ddpm_fake_sleep.npy | 每个比例追加 2754 条标签 1。AE 解码后与追加波形对齐。源目录含 1377 行真实编码。使用 DTS/AE.pth 在 CPU 分批重编码同顺序的 1377 条 N1，最大绝对差 0.01550293，未达到逐元素对齐；未取得此次训练的显式类别参数。当前加载器默认 W |
+
+三个比例的增强尾部逐元素比较最大绝对差均为 0，SleepEDF 使用 Diff-TCC/AE.pth 解码。相同的历史生成数组被用于 1%、5%、10% 三种训练子集。Epilepsy 和 ECG 找到对应的 100p 类输入。**需要作者确认这些 100p 文件里的标签来自何种标注预算**。即使分类子集计数正确，也不能由此推断整个流程只用了相同比例的标签。
+
+## 数值验收
+
+**干净环境短流程通过。** 本机 macOS arm64，新 venv，Python 3.9.25，PyTorch 2.0.1 CPU，NumPy 1.24.4。执行 README 的 pip 安装、smoke、reference 和 recompute 命令。短流程以 1000 行程序生成的 CSV 产生 640/160/200 划分，5% 为 32 行。跑过预训练、微调、伪标签、MAT 分组、一次生成优化与 EMA 更新、保存/严格恢复新检查点、两步扩散采样、合并、增强微调和测试预测。缩短的配置保存在 smoke.yaml。短流程分数只检验入口。
+
+**同输入数值对照。** 在迁移前对远端代码的只读磁盘快照执行以下第一条命令，固定模型初始化、CPU 单线程、t=[7,41]、显式噪声，在原流程生成了仓库内 11 KB 的 synthetic.npz。该文件仅含程序生成的输入与输出。核对范围包括 q_sample、去噪输出、完整 _train_loss、一次反向转移、N,T,C 到 N,C,T、分类 logits 和伪标签。整数要求完全相同，浮点 atol=1e-6、rtol=1e-5；两套 Python 环境下新旧输出各字段的实测最大绝对差均为 0。另用同一 CSV、torch seed 123 比较预处理的六份 PT，全部样本最大差 0，全部标签一致。以原 Notebook 活动合并单元比较 5% 合并结果 [34,1,178]，最大差 0，标签一致。
+
+```sh
+python reference.py . DTS Diff-TCC synthetic.npz
+python verification/reference.py . generation classification runs/smoke/reference-output.npz
+python verification/splits.py data/ECG --mat private/pseudo_100p_ecg.mat --indices private/ecg-indices.json
+python verification/check_generator.py generation/Config/Epilepsy.yaml private/Checkpoints_178/checkpoint-*.pt
+python verification/recompute.py experiments_logs/Ours/Epilepsy_1p --mode ft_1p
+python verification/figure7.py private/evaluation_results_癫痫/evaluation_results.npy
+```
+
+第一行为快照目录中的迁移前命令；private 路径表示自备的原始材料。远端原始数据核对用相同的文件读入、逐行比较、逐种子计算和 strict=True 逻辑。未把真实波形、预测或权重放入交付仓库。
+
+**旧权重。** 在原工程按 YAML 实例化 Diffusion_TS 并严格加载 model 状态。Checkpoints_178、Checkpoints_300、Checkpoints_SleepEDF_128 各 10 个检查点，三个目录均 0/10 通过。末次分别记录 step 12000、1000、12000，均至少缺少 seasonal.gate_proj 的键。没有通过跳过缺键推断论文生成数值。分类器 Ours/Epilepsy_1p/run1/ft_1p_seed_123/saved_models/ckp_last.pt 严格加载通过，重新前向推断后，当前测试集 2300/2300 条预测和 2300/2300 条真值与存档完全一致。
+
+**图 6(a) 从五类原始波形独立重算。** 在远端临时目录仅链接原 ECG 数据目录，执行 Untitled.ipynb 的 QRS 计算单元（迁移到 evaluation/ecg_qrs.py）。依 N、S、V、F、Q 的顺序，真实样本计数为 5000、1368、4510、676、12。相似度为 0.9994、0.9993、0.9993、0.9998、0.9839；宽度误差 % 为 0.0000、0.0194、0.0083、0.0449、5.3126；幅值误差 % 为 0.1492、0.1727、0.0055、0.2865、5.1897。图中五个幅值误差及 Q 类三项与重算舍入相符。绘图单元手填相似度 0.99、0.97、0.98、0.97、0.98 和 N 宽度误差 0.02，前四个相似度及 N 的宽度误差与重算存在差异。正文提到 Q 类训练样本 22，本次输入为 12 条真实、22 条生成样本。
+
+**图 7(a) 从逐例指标独立重算。** 根据 single_score 排序取 Top-20，事件存在匹配、频谱余弦和 KL 均值为 1.00000、0.81361、0.53040，与原报告和绘图输入精度一致。图中 KL 经过 exp(-KL) 显示。全部 1456 对的同三项为 0.99931、0.51935、1.03648。频谱余弦 0.81 描述的是所选 Top-20，推广到全部样本会高估结果。
+
+**图 9、表 5 候选记录。** 从 Ours 的 true_labels.npy、predicted_labels.npy 重算 45 个运行；每格为五种子准确率 / macro-F1 的均值（%）。每个种子先对全部测试样本计算指标。日志中的批次平均 accuracy 赋予最后不足一批同样权重，可能略异。
+
+| 数据集 | 1% | 5% | 10% |
+|---|---:|---:|---:|
+| Epilepsy | 88.2261 / 84.6620 | 95.5652 / 93.3940 | 96.4087 / 94.5094 |
+| SleepEDF | 73.8047 / 64.2972 | 81.9057 / 69.8954 | 81.2166 / 71.7974 |
+| ECG | 95.3754 / 54.9212 | 97.8413 / 67.8761 | 98.3422 / 71.3410 |
+
+例如 Epilepsy 1% 的五个种子 123–127 的准确率为 88.1739、86.0000、89.1304、88.3913、89.4348，macro-F1 为 84.5832、82.2605、85.6558、84.8250、85.9859；总体标准差分别为 1.2053、1.3069。表 5 的 Ours 1% 为 96.7 / 94.9。SleepEDF 的 1% 也与表 5 的 80.25 / 69.96 不同。图 9 的 ECG 与 Epilepsy 多个点与五种子汇总接近，SleepEDF 的 5% macro-F1 重算低于图中纵轴下界。无逐点作图清单，因此不认定整图完整复现。
+
+## 论文设置差异及作者决策
+
+- 三套 YAML 为 3 层编码、3 层解码、4 头、64 维；论文写 4 层生成 Transformer。warmup=300 后用按 loss 触发的调度，论文写 warmup=500 与线性衰减。max_epochs 在 Trainer 中计优化步骤。ECG 配置为 1000 步，论文写 8000。需最终配置、环境和兼容的权重/源码快照，才能验证正式训练轨迹。
+- Bio-Decompose 的门为全矩阵 Linear(H,H)，在时间均值上求 sigmoid；偶数长度同时排除 DC 与 Nyquist。base 分支直接使用 x1-season，没有 detach。论文中逐通道门及梯度分离的表述需和此计算图核对。
+- ASL 默认调制为 (2·sigmoid(β|e|)−1)^γ；对前向归一化 FFT 的实、虚误差分别计算。频域乘 sqrt(L)/5，时间步权重为 sqrt(α)·sqrt(1−ᾱ)/(100β_t)。与式 13、17 及 §4.2 的 λ1=λ2=1 并非逐项相同。保留原行为；消融只切 loss_type 到 l1/l2 时还需核对 _train_loss 传入的 beta/gamma 关键字。
+- 分类端当前增强用 jitter 与分段排列，配置 max_seg 对 Epilepsy/SleepEDF/ECG 为 5/12/5。论文写 12/20/40 和弱增强 scaling=2。百分比实验的原加载器依据模式名直接选增强 PT；新增 `--subset original` 让初始少标签分类显式使用未增强子集。
+- 公开发布前请决定 BioDiff 作者代码的许可，并核实第三方组件分发条件。生成端沿用 Diffusion-TS 的 [原许可](generation/LICENSE)（源文件版权人原文为 XXX）及其 [来源说明](third_party/DTS.md)。TS2Vec 随该工作区提供，未发现独立许可文件；分类端的 [CA-TCC/TS-TCC 说明与引用](third_party/Diff-TCC.md) 随附，当前源码树未见对应 LICENSE。仓库不对整树统一授予 MIT。数据、AE、训练权重、生成信号的分发条件尚待确认。
+- **修正建议，供另行实验。** 冻结同一份带受试者/记录 ID 的划分，训练集独立拟合 scaler；保留少标签原始索引、伪标签的原始行号与权重来源。按同一标注预算重建 ECG、逐类记录 MAT 键与生成文件哈希，并同时报告全体与 Top-20 的评价。重新实验后再更新论文对照值。本次没有用这些修正替换历史行为。
+
+此次通过的是短流程、限定输入的数值对齐、一个历史分类器的预测重放，以及部分论文图表指标的独立重算。表 2–5 和完整五种子训练均未整体复现。

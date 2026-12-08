@@ -1,0 +1,34 @@
+# BioDiff project dependencies
+# Runtime versions from the remote Conda base environment (Python 3.8).
+# The base environment uses the CUDA 12.1 build of PyTorch 2.4.1.
+einops==0.7.0
+ema-pytorch==0.2.1
+fastdtw==0.3.4
+imbalanced-learn==0.12.4
+joblib==1.4.2
+matplotlib==3.5.2
+mkl-service==2.4.0
+numpy==1.24.4
+pandas==2.0.3
+PyWavelets==1.4.1
+PyYAML==6.0.2
+scikit-learn==1.3.2
+scipy==1.10.1
+seaborn==0.12.2
+torch==2.4.1
+torchsummary==1.5.1
+tqdm==4.65.2
+tslearn==0.6.4
+wfdb==4.1.2
+
+# DTS logging and TensorFlow evaluation. The base has TensorBoard 2.9.1.
+# Allow TensorFlow to select a compatible TensorBoard version.
+tensorboard>=2.9.1,<3
+tensorflow>=2.9,<3
+
+# DTS benchmark dependencies from its original manifest, absent from base.
+dm-control==1.0.12
+dm-env==1.6
+dm-tree==0.1.8
+gluonts==0.12.6
+mujoco==2.3.4

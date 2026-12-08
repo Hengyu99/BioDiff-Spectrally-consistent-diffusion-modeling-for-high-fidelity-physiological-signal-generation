@@ -1,0 +1,95 @@
+# BioDiff
+
+BioDiff 用少标签分类器为训练信号生成伪标签，按类别训练扩散模型，再用生成样本增强下游分类。此仓库整理自作者打开的 DTS、Diff-TCC 和 BioDiff 工作区。保留了原实现的 `Diffusion_TS`、`DecoderBlock`、`FourierLayer`、`Trainer`、`base_Model` 和 `TC`。历史结果的版本依据、划分重叠、检查点兼容性和论文数值差异见 [验收记录](ACCEPTANCE.md)。
+
+## 最短可运行示例
+
+在仓库根目录执行以下命令。CPU 验收环境为 macOS arm64、Python 3.9 和 PyTorch 2.0.1。例子用程序生成的波形、一个分类训练轮次、一个生成器优化步和两个扩散时间步，经过与正式实验相同的 Python 入口。工作目录必须是新目录。结果包括中间 PT、MAT、生成器和 EMA 检查点、生成数组、增强分类器、逐样本预测和报告。
+
+```sh
+python3.9 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+python verification/smoke.py runs/smoke
+python verification/reference.py . generation classification runs/smoke/reference-output.npz
+python verification/recompute.py runs/smoke/experiments/Epilepsy_5p_aug --mode ft_5p
+```
+
+最后一条读取短流程增强分类器的测试预测。正式统计时只传入同一实验条件的种子目录。真实运行可以使用 CUDA。论文记载 PyTorch 1.10、RTX 3090。作者远端已有环境清单的磁盘版本在 [remote-requirement.txt](verification/remote-requirement.txt)，其中含原上游项目的可选依赖。
+
+## 数据与划分
+
+| 数据集 | 输入和准备 | 分类输入与标签 |
+|---|---|---|
+| Epilepsy | UCI Epileptic Seizure Recognition CSV，首列 ID、178 时间点、末列标签 | 单通道 178 点。原始类别 1 → 0，其余 → 1。[UCI 数据页](https://archive.ics.uci.edu/dataset/388/epileptic+seizure+recognition) |
+| ECG | MIT-BIH Arrhythmia Database v1.0.0 的记录文件，按原脚本清单读取 MLII、db5 去噪、R 点前 100 点及后 200 点 | 单通道 300 点。N、S、V、F、Q 编号 0 至 4。保留原符号映射。[PhysioNet 数据页](https://physionet.org/content/mitdb/1.0.0/) |
+| SleepEDF | Sleep-EDF Expanded。此版本的抽样入口需要已经划分的 train.pt、val.pt、test.pt。恢复原划分还需要受试者清单。生成及还原另需配套 AE.pth | 单通道 3000 点，生成器工作在 128 维编码上。W、N1、N2、N3、REM 编号 0 至 4。[PhysioNet 数据页](https://physionet.org/content/sleep-edfx/) |
+
+真实数据按各自条件取得。以下命令以持有的数据路径为例，生成 `data/<数据集>/` 下的划分。SleepEDF 的完整 train、val、test 由数据持有人放入该目录。处理原始 ECG 须先安装 `requirements-ecg.txt`。对照历史结果时直接使用保存的少标签 PT。指定新的随机种子会产生另一批子集。
+
+```sh
+python data_preprocess/epilepsy/preprocess.py --input raw/epilepsy_data.csv --output data/Epilepsy
+python -m pip install -r requirements-ecg.txt
+python data_preprocess/ecg/prepocess.py --input raw/mit-bih-arrhythmia-database-1.0.0 --output data/ECG
+python data_preprocess/SleepEDF/preprocess.py --input data/SleepEDF/train.pt --output data/SleepEDF
+```
+
+Epilepsy 和 ECG 的预处理沿用 `train_100perc.pt`、`val_100perc.pt`、`test_100perc.pt` 文件名。在新数据目录下把这三个文件分别复制为 `train.pt`、`val.pt`、`test.pt` 供分类器使用。每个字典包含 `samples[N,1,T]` 和 `labels[N]`。源文件只保存张量，下游可用 `verification/splits.py` 恢复可唯一匹配的训练行索引。
+
+## 从训练信号到增强分类
+
+以下为 Epilepsy 5% 的命令，默认分类器轮数和扩散设置取自原配置。使用 CPU 时在分类命令加 `--device cpu`。正式短标签实验应先决定采用哪套划分，尤其是 ECG。
+
+**1 · 生成伪标签。** 在 classification 目录运行。全训练集用于自监督预训练，原始 5% 子集用于微调。伪标签阶段用微调权重预测 train.pt，保留原训练加载器的 shuffle 和 drop_last。输出顺序可能改变，也可能丢掉不足一批的尾部。
+
+```sh
+cd classification
+for mode in self_supervised ft_5p gen_pseudo_labels; do
+  python main.py --selected_dataset Epilepsy --data_path ../data \
+    --experiment_description Epilepsy_5p --run_description run1 --seed 123 \
+    --training_mode "$mode" --subset original --pseudo-percent 5p || exit 1
+done
+cd ..
+python pipeline/pseudo_to_mat.py Epilepsy data/Epilepsy/pseudo_train_5p.pt runs/pseudo_5p_epilepsy.mat
+```
+
+**2 · 训练并采样。** MAT 按类保存，分类的 N,C,T 转成生成器的 N,T,1。原流程按一个指定类别训练一个模型。类别来自训练文件和 MAT 键，采样函数没有标签参数。每个新训练使用独立目录，采样核对 run.json 中的类别和模型配置。
+
+```sh
+for stage in train sample; do
+  python generation/run.py "$stage" --config generation/Config/Epilepsy.yaml \
+    --mat runs/pseudo_5p_epilepsy.mat --class-key Epilepsy --run runs/Epilepsy_5p --seed 123 || exit 1
+done
+```
+
+三个 YAML 在 `generation/Config/`。查历史增强实验时，Epilepsy、ECG、SleepEDF 分别选择 Epilepsy、F、N1；当前磁盘版加载器的默认键分别是 Epilepsy、Q、W。SleepEDF 两阶段都需 `--ae-weights <文件>`。原训练对所选类别整体拟合 MinMax，将模型输入变换到 [-1,1]。EMA 采样后只做 (x+1)/2。Trainer 按整批输出，批数为 floor(num/size_every)+1。默认每批 ECG 为 11，其余为 2001，保留原数量行为。小显存可显式调整 `--size-every`，并记录与原设置的差异。可用 `--milestone` 选择检查点，默认 10。检查旧权重的命令见验收记录。
+
+**3 · 增强、微调和评估。** 生成样本追加在原始少标签子集后，类别从同一运行的 run.json 读取。SleepEDF 的增强命令也需相同 AE 权重。使用新的 run 名称保存增强结果，复制这一次微调所需的预训练权重目录。
+
+```sh
+python pipeline/augment.py runs/Epilepsy_5p data/Epilepsy/train_5perc.pt data/Epilepsy/train_5perc_Ours.pt
+cd classification
+mkdir -p experiments_logs/Epilepsy_5p_aug/run1
+cp -R experiments_logs/Epilepsy_5p/run1/self_supervised_seed_123 experiments_logs/Epilepsy_5p_aug/run1/
+python main.py --selected_dataset Epilepsy --data_path ../data --experiment_description Epilepsy_5p_aug \
+  --run_description run1 --seed 123 --training_mode ft_5p --subset Ours
+cd ..
+python verification/recompute.py classification/experiments_logs/Epilepsy_5p_aug --mode ft_5p
+```
+
+实验输出位于 `<experiment>/<run>/<mode>_seed_<seed>/`，包含 saved_models、labels 和分类报告。逐种子命令分别运行 123–127，再对同一条件汇总。生成增强历史文件对应 100p 路径；以上 5% 命令说明可执行的数据流，与历史产物的对应程度见验收记录。
+
+## 论文实验入口
+
+| 方法或图表 | 新仓库中的入口 |
+|---|---|
+| 图 1–2，Bio-Decompose 和 ASL | `generation/Models/interpretable_diffusion/{transformer,gaussian_diffusion}.py` |
+| 表 2、图 5，生成与质量评估 | `generation/run.py`；同目录 `Tutorial_0-{Sleep,Epilepsy,ECG}.ipynb` 中的 Context-FID、DTW、PSD 与静态对照单元 |
+| 图 3、图 8，损失对照与敏感性 | `focal-question.ipynb` 使用原 SLEEP/SleepEDF_100p 下的 samples、l1、l2、focal。`Tutorial_0-Sleep-loss-analyze.ipynb` 保留原循环和保存目录 |
+| 图 6，ECG QRS | `cd generation && python -m evaluation.ecg_qrs`；读取 ECG/ECG_{N,S,V,F,Q} 中的 samples 和 ddpm_fake_ecg.npy，输出 CSV 与模板图 |
+| 图 7，Epilepsy spike | `generation/癫痫病理检测.ipynb`；`verification/figure7.py` 从已有逐样本记录重算 |
+| 表 3，Sleep-EDF 频带 | `cd generation && python -m evaluation.sleep_band_power`；读取 SLEEP/sleep_{n1,n2,n3,rem,w} 及 AE.pth，输出各阶段的频带与 PSD 统计 |
+| 表 4，消融 | 现有配置和代码只确定当前变体。五行消融缺少逐行代码快照与权重映射 |
+| 图 4、9–10、表 5，少标签实验 | `classification/main.py`、`pipeline/`、`verification/recompute.py`；表 5 的最终运行归属待核对 |
+
+原评估 Notebook 从 generation 目录打开，按对应实验选取单元格和类目录。部分绘图单元含作者录入的汇总数值。安装可选的 `requirements-evaluation.txt` 后使用，Context-FID 沿用原 TS2Vec 的 CUDA 设备 0。各论文图表的验证层级和发布许可待定项见 [验收记录](ACCEPTANCE.md)。
