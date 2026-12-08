@@ -1,5 +1,0 @@
--r requirements.txt
-matplotlib==3.6.0
-seaborn==0.12.2
-tslearn==0.6.3
-jupyterlab<4

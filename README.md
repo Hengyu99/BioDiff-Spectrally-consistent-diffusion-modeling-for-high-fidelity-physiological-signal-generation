@@ -2,6 +2,8 @@
 
 BioDiff 用少标签分类器为训练信号生成伪标签，按类别训练扩散模型，再用生成样本增强下游分类。此仓库整理自作者打开的 DTS、Diff-TCC 和 BioDiff 工作区。保留了原实现的 `Diffusion_TS`、`DecoderBlock`、`FourierLayer`、`Trainer`、`base_Model` 和 `TC`。历史结果的版本依据、划分重叠、检查点兼容性和论文数值差异见 [验收记录](ACCEPTANCE.md)。
 
+首次运行请从[最短可运行示例](#最短可运行示例)开始。它会自行生成输入，覆盖预处理、伪标签、扩散训练及采样、生成增强和两种下游分类。复核真实数据实验时，请先看[数据文件清单](data/README.md)，确认持有相应的分类 PT、训练 MAT，以及 SleepEDF 的 AE 权重。历史图表和完整五种子训练的验证范围见[验收记录](ACCEPTANCE.md)。
+
 ## 从哪里读起
 
 | 想做什么 | 从这里开始 | 关键输出 |
@@ -31,6 +33,7 @@ BioDiff 用少标签分类器为训练信号生成伪标签，按类别训练扩
 python3.9 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
+python -m pip check
 python verification/smoke.py runs/smoke
 python verification/reference.py . generation classification runs/smoke/reference-output.npz
 python verification/recompute.py runs/smoke/experiments/Epilepsy_5p_aug --mode ft_5p
@@ -42,7 +45,7 @@ python verification/recompute.py runs/smoke/experiments/Epilepsy_5p_aug --mode f
 python verification/smoke.py runs/epilepsy-check --epilepsy-csv raw/epilepsy_data.csv --device cuda --full-diffusion
 ```
 
-最后一条 `recompute.py` 命令读取短流程增强分类器的测试预测。正式统计时只传入同一实验条件的种子目录。真实运行可以使用 CUDA。论文记载 PyTorch 1.10、RTX 3090。作者远端已有环境清单的磁盘版本在 [remote-requirement.txt](verification/remote-requirement.txt)，其中含原上游项目的可选依赖。
+最后一条 `recompute.py` 命令读取短流程增强分类器的测试预测。正式统计时只传入同一实验条件的种子目录。真实运行可以使用 CUDA。论文记载 PyTorch 1.10、RTX 3090。本仓库统一从根目录的 `requirements.txt` 安装训练、ECG 预处理和评估依赖。
 
 ## 数据与划分
 
@@ -52,20 +55,27 @@ python verification/smoke.py runs/epilepsy-check --epilepsy-csv raw/epilepsy_dat
 | ECG | MIT-BIH Arrhythmia Database v1.0.0 的记录文件，按原脚本清单读取 MLII、db5 去噪、R 点前 100 点及后 200 点 | 单通道 300 点。N、S、V、F、Q 编号 0 至 4。保留原符号映射。[PhysioNet 数据页](https://physionet.org/content/mitdb/1.0.0/) |
 | SleepEDF | Sleep-EDF Expanded。此版本的抽样入口需要已经划分的 train.pt、val.pt、test.pt。恢复原划分还需要受试者清单。生成及还原另需配套 AE.pth | 单通道 3000 点，生成器工作在 128 维编码上。W、N1、N2、N3、REM 编号 0 至 4。[PhysioNet 数据页](https://physionet.org/content/sleep-edfx/) |
 
-真实数据按各自条件取得。以下命令以持有的数据路径为例，生成 `data/<数据集>/` 下的划分。SleepEDF 的完整 train、val、test 由数据持有人放入该目录。处理原始 ECG 须先安装 `requirements-ecg.txt`。对照历史结果时直接使用保存的少标签 PT。指定新的随机种子会产生另一批子集。
+真实数据按各自条件取得。以下命令以持有的数据路径为例，生成 `data/<数据集>/` 下的划分。SleepEDF 的完整 train、val、test 由数据持有人放入该目录。已有归档划分时可直接从分类步骤开始。重新预处理请在新数据目录进行，以保留归档划分。对照历史结果时直接使用保存的少标签 PT。指定新的随机种子会产生另一批子集。
 
 ```sh
 python data_preprocess/epilepsy/preprocess.py --input raw/epilepsy_data.csv --output data/Epilepsy
-python -m pip install -r requirements-ecg.txt
 python data_preprocess/ecg/prepocess.py --input raw/mit-bih-arrhythmia-database-1.0.0 --output data/ECG
 python data_preprocess/SleepEDF/preprocess.py --input data/SleepEDF/train.pt --output data/SleepEDF
+```
+
+在新生成的 Epilepsy 或 ECG 数据目录中执行下面的复制操作，以便分类器找到完整划分。例如处理 Epilepsy 后，在仓库根目录运行：
+
+```sh
+for split in train val test; do
+  cp -n "data/Epilepsy/${split}_100perc.pt" "data/Epilepsy/${split}.pt"
+done
 ```
 
 Epilepsy 和 ECG 的预处理沿用 `train_100perc.pt`、`val_100perc.pt`、`test_100perc.pt` 文件名。在新数据目录下把这三个文件分别复制为 `train.pt`、`val.pt`、`test.pt` 供分类器使用。每个字典包含 `samples[N,1,T]` 和 `labels[N]`。源文件只保存张量，下游可用 `verification/splits.py` 恢复可唯一匹配的训练行索引。
 
 ## 从训练信号到增强分类
 
-以下为 Epilepsy 5% 的命令，默认分类器轮数和扩散设置取自原配置。使用 CPU 时在分类命令加 `--device cpu`。正式短标签实验应先决定采用哪套划分，尤其是 ECG。
+以下为 Epilepsy 5% 的命令，默认分类器轮数和扩散设置取自原配置。使用 CPU 时在每条 `classification/main.py` 命令加 `--device cpu`。正式短标签实验应先决定采用哪套划分，尤其是 ECG。
 
 **1 · 生成伪标签。** 在 classification 目录运行。全训练集用于自监督预训练，原始 5% 子集用于微调。伪标签阶段用微调权重预测 train.pt，保留原训练加载器的 shuffle 和 drop_last。输出顺序可能改变，也可能丢掉不足一批的尾部。
 
@@ -128,13 +138,28 @@ done
 |---|---|
 | 图 1–2，Bio-Decompose 和 ASL | `DecoderBlock.forward → bio_decompose → FourierLayer`；`Diffusion_TS._train_loss → amplitude_spectrum_loss`。三份 YAML 中 `weighted_focal_l1`、`use_ff`、`loss_beta`、`loss_gamma` 共同指定 ASL |
 | 表 2、图 5，生成与质量评估 | `generation/run.py`；`cd generation && python -m evaluation.quality Epilepsy REAL.npy GENERATED.npy`。支持 PSD、历史 DTW、Context-FID 和 PCA/t-SNE/KDE |
-| 图 3、图 8，损失对照与敏感性 | `focal-question.ipynb` 使用原 SLEEP/SleepEDF_100p 下的 samples、l1、l2、focal。`cd generation && python -m evaluation.sleep_sensitivity --help`。train 执行两组网格，evaluate 从生成数组写指标 CSV，plot 从 CSV 绘图 |
+| 图 3、图 8，损失对照与敏感性 | [图 3 损失对照](generation/evaluation/sleep_loss_comparison.py) 读取真实、L2、L1、ASL 数组。`cd generation && python -m evaluation.sleep_sensitivity --help`。train 执行两组网格，evaluate 从生成数组写指标 CSV，plot 从 CSV 绘图 |
 | 图 6，ECG QRS | `cd generation && python -m evaluation.ecg_qrs`；读取 ECG/ECG_{N,S,V,F,Q} 中的 samples 和 ddpm_fake_ecg.npy，输出 CSV 与模板图 |
-| 图 7，Epilepsy spike | `generation/癫痫病理检测.ipynb`；`verification/figure7.py` 从已有逐样本记录重算 |
+| 图 7，Epilepsy spike | [逐例棘波评价](generation/evaluation/epilepsy_spikes.py)；`verification/figure7.py` 从已有逐样本记录重算 |
 | 表 3，Sleep-EDF 频带 | `cd generation && python -m evaluation.sleep_band_power`；读取 SLEEP/sleep_{n1,n2,n3,rem,w} 及 AE.pth，输出各阶段的频带与 PSD 统计 |
 | 表 4，消融 | 现有配置和代码只确定当前变体。五行消融缺少逐行代码快照与权重映射 |
 | 图 4、9–10、表 5，少标签实验 | `classification/main.py`、`classification/eegnet.py`、`pipeline/`、`verification/recompute.py`；表 5 的最终运行归属待核对 |
 
-质量评估使用生成目录下的 `samples/*_norm_truth_*_train.npy` 与 `generated.npy`，均为 [N,L,1]。历史教程的 DTW 对三维输入取 `[:,0,:]`，在该布局下实际只比较首个时间点。为便于复核，`--metric dtw` 保留这个历史定义。Sleep 的 PSD 对 128 维编码计算；对解码波形的频带分析使用上表的 sleep_band_power。安装可选的 `requirements-evaluation.txt` 后运行评估，Context-FID 使用 CUDA 设备 0。
+质量评估使用生成目录下的 `samples/*_norm_truth_*_train.npy` 与 `generated.npy`，均为 [N,L,1]。历史教程的 DTW 对三维输入取 `[:,0,:]`，在该布局下实际只比较首个时间点。为便于复核，`--metric dtw` 保留这个历史定义。Sleep 的 PSD 对 128 维编码计算；对解码波形的频带分析使用上表的 sleep_band_power。Context-FID 使用 CUDA 设备 0。
 
-四本开发用 Tutorial 已退出当前工作树。需要核对原始单元、手填数值和试验图时，可从提交 `a7f3010` 或原 DTS 工作区查阅。
+**图 3 与图 7 的命令。** 从仓库根目录运行，将下面两个变量替换为持有的历史结果目录。图 3 沿用作者最终保存图片的单元，在 128 维编码上作图。图 7 将两个数组按行配对，超长的一方截到较短一方的行数，同时保存全部逐例指标和选中的 Top-20。
+
+```sh
+sleep_results=private/SLEEP/SleepEDF_100p
+epilepsy_results=private/EPILEPSY/epilepsy_best_bg
+python generation/evaluation/sleep_loss_comparison.py \
+  --real "$sleep_results/samples/SleepEDF_norm_truth_128_train.npy" \
+  --l2 "$sleep_results/l2/ddpm_fake_sleep.npy" --l1 "$sleep_results/l1/ddpm_fake_sleep.npy" \
+  --focal "$sleep_results/focal/ddpm_fake_sleep.npy" --output runs/fig3/SleepEDF_why_loss.png
+python generation/evaluation/epilepsy_spikes.py \
+  "$epilepsy_results/samples/epilepsy_norm_truth_178_train.npy" \
+  "$epilepsy_results/ddpm_fake_epilepsy.npy" --output runs/fig7
+python verification/figure7.py runs/fig7/evaluation_results.npy
+```
+
+六本开发 Notebook 的历史版本可在 Git 中查阅（四本 Tutorial 见 `a7f3010`，图 3 和图 7 见 `6c4ad7e`）。

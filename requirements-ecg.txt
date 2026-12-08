@@ -1,3 +1,0 @@
--r requirements.txt
-PyWavelets==1.4.1
-wfdb==4.1.2

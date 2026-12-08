@@ -121,3 +121,13 @@ python "$BD_RUN/regression_check.py"
 生成器保留 Diffusion_TS、DecoderBlock 和 FourierLayer 的名称与参数键。训练调用链现为 DecoderBlock.forward → [bio_decompose](generation/Models/interpretable_diffusion/bio_decompose.py)，Diffusion_TS._train_loss → [amplitude_spectrum_loss](generation/Models/interpretable_diffusion/amplitude_spectrum_loss.py)。YAML 的 weighted_focal_l1 选择 ASL 的误差函数，use_ff 打开频域项。与论文逐式核对时，应同时参考上文关于门、梯度和频域加权的差异。
 
 整理前后以 PyTorch 2.0.1、CPU 单线程、seed 1729、时间步 [7,41]、固定线性输入及同一噪声执行反传、梯度裁剪和一次 Adam 更新。ECG、Epilepsy、SleepEDF 的损失依次为 0.0370442979、0.0466641039、0.0432497859。三组参数均发生更新；同数据集新旧实现的损失精确相同，所有有梯度参数的梯度字节和更新后的整个 state_dict 字节分别完全一致。原 synthetic.npz 参考检查的所有字段再次通过。
+
+## 面向首次使用者的复现检查
+
+公开仓库的训练输入约定见 [data/README.md](data/README.md)。作者服务器上的三套历史 100p MAT 来自 DTS/Data/datasets，相应的完整分类划分及 1%、5%、10% 子集来自 Diff-TCC/data。在服务器 BioDiff/data 下存放独立副本，共 22 个文件（含一份 AE.pth）。每个文件与来源逐字节计算 SHA-256 并核对，DTS 与 Diff-TCC 的 AE.pth 哈希相同。服务器私有清单在 runs/data-inventory/checksums.log。生成器训练时实际使用命令行传入的 MAT 和类别键；发布 checkout 中的 data 仅含放置说明。
+
+图 3 采用 focal-question.ipynb 最后保存三联图的单元，前四个单元的试画版本可从 6c4ad7e 查阅。新入口固定原 seed 2025、1300 条均值/PSD 样本和 50 条 KDE 样本。对同一批程序生成的四组数组抽取 Matplotlib 曲线，三个子图共 12 条曲线的横纵坐标全部精确相同。图 7 保留 SpikeDetector、SpikeEvaluator、原评分和 Top-20 选择。边界棘波可能导致真实和生成波形局部窗口长度不同；原可视化共用横轴会报错，现按各自窗口长度绘图。
+
+从复现角度，首次安装和方法验证可用单一 requirements.txt 和一个短流程命令完成。历史真实数据增强可由持有对应划分和 AE 的研究者执行。独立重建论文全部数字仍需兼容的历史生成器权重与代码、SleepEDF 原始受试者划分、历史伪标签预算和最终逐图逐种子运行清单。ECG 历史输入的测试集重叠也影响少标签效果解释。作者与第三方许可、真实数据和权重分发条件见上文。
+
+本次在 macOS arm64 上重新创建 Python 3.9.25 venv，从合并后的 requirements.txt 安装全部依赖，pip check 通过。仅用 Git 索引导出的发布文件，在独立目录按 README 执行 smoke、reference、recompute，退出码均为 0。短流程核对了 32 条原始训练信号、16 条生成信号、两个分类器各 200 条测试预测；11 个参考字段的最大绝对差均为 0。另用 23 对含边界事件的信号比较旧 Notebook 与新图 7 入口，每对的全部指标、Top-20 索引和汇总统计均精确一致。
