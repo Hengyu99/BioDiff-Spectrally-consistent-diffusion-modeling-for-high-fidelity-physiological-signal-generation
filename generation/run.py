@@ -34,11 +34,14 @@ def main():
     params.update(mat_file=args.mat, class_key=args.class_key)
     if name == "SleepEDF":
         params["ae_weights"] = args.ae_weights
+        params["ae_device"] = args.device
     args.save_dir = str(args.run)
     args.run.mkdir(parents=True, exist_ok=True)
     config["solver"]["results_folder"] = str(args.run / "Checkpoints")
     identity = dict(dataset=name, class_key=args.class_key, model=config["model"])
     manifest = args.run / "run.json"
+    if args.stage == "train" and manifest.exists():
+        parser.error("This directory already contains a training run. Choose a new --run directory")
     if args.stage == "sample" and json.loads(manifest.read_text()) != identity:
         parser.error("The sampling configuration or class differs from the training run")
     seed_everything(args.seed)

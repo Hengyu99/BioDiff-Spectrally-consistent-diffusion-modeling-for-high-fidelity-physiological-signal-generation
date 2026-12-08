@@ -67,7 +67,7 @@ def epoch(model, loader, criterion, device, optimizer=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dataset", choices=["Epilepsy", "SleepEDF"], required=True)
+    parser.add_argument("--dataset", choices=["Epilepsy", "SleepEDF", "ECG"], required=True)
     for name in ("train", "val", "test", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--epochs", type=int, default=100)
@@ -81,13 +81,13 @@ def main():
         parser.error("train, val and test must be separate splits")
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
-    length, classes = {"Epilepsy": (178, 2), "SleepEDF": (3000, 5)}[args.dataset]
+    length, classes = {"Epilepsy": (178, 2), "SleepEDF": (3000, 5), "ECG": (300, 5)}[args.dataset]
     train, val, test = [load_split(path, length, classes)
                         for path in (args.train, args.val, args.test)]
     counts = torch.bincount(train.tensors[1], minlength=classes).double()
-    if (counts == 0).any():
-        parser.error("the training split must contain each class for inverse-frequency weighting")
-    weights = 1 / counts
+    present = counts > 0
+    weights = torch.zeros_like(counts)
+    weights[present] = 1 / counts[present]
     weights /= weights.sum()
     sampler = WeightedRandomSampler(weights[train.tensors[1]], len(train), replacement=True)
     train_loader = DataLoader(train, batch_size=args.batch_size, sampler=sampler)

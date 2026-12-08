@@ -14,6 +14,8 @@ parser.add_argument("subset", type=Path)
 parser.add_argument("output", type=Path)
 parser.add_argument("--ae-weights")
 args = parser.parse_args()
+if args.output.exists() and args.output.samefile(args.subset):
+    parser.error("Use a separate output file to preserve the original few-label split")
 info = json.loads((args.run / "run.json").read_text())
 name, key = info["dataset"], info["class_key"]
 label = CLASSES[name].index(key)

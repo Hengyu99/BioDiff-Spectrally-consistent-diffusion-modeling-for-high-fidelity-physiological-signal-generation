@@ -1,5 +1,48 @@
 # 版本对照与验收记录
 
+## 首次使用者的发布前检查（2026-12-08）
+
+用 Git 清单导出 64 个发布文件，临时目录内没有源工作区、真实数据或训练权重。在全新 macOS arm64、Python 3.9.25 虚拟环境中执行 README 的安装与快速开始。以下命令从导出目录根部执行，均返回 0。
+
+```sh
+python -m pip install -r requirements.txt
+python -m pip check
+python verification/smoke.py runs/smoke
+python verification/reference.py . generation classification runs/smoke/reference-output.npz
+python verification/recompute.py runs/smoke/experiments/Epilepsy_5p_aug --mode ft_5p
+```
+
+程序生成的 Epilepsy 格式输入经过预处理、伪标签、扩散训练、EMA 恢复、采样和分类。32 条少标签原始波形追加 16 条生成波形，两种分类器各产生 200 条留出样本预测，顺序与测试真值一致。固定输入对照的 11 个字段与源实现的最大绝对差均为 0。真实数据的完整结果见下一节。
+
+误用检查覆盖了以不同类别采样、在同一生成目录重复训练、增强输出覆盖原始子集，以及参照文件缺失或输出路径指向参照文件。五项均产生非零退出码。前两项还逐文件核对了已有运行产物的哈希。显式选择 CPU 时，用固定权重独立执行 SleepEDF 编码，结果与加载器得到的两条 128 维编码逐元素相同。
+
+## 三个真实数据集的 5% 完整训练（2026-12-08）
+
+在一张 RTX 3090 上运行 seed 123。19:31:34 开始预处理，20:34:22 完成最后一项分类。TS-TCC 各执行 40 个 epoch，EEGNet 各执行 100 个 epoch。生成器采用三套原 YAML，从头训练，每套保存十个检查点并加载第十个 EMA 检查点采样。两种分类器分别使用同一 5% 子集及其增强版本，在同一测试集上评价。
+
+| 数据集 | 5% 子集 / 全部训练 | 实际导出伪标签 | 生成类别与该类输入数 | 优化步 / 反向步 | 新生成数 | 测试数 |
+|---|---:|---:|---|---:|---:|---:|
+| ECG | 2,989 / 59,796 | 59,776 | F，393 | 1,000 / 500 | 396 | 18,687 |
+| Epilepsy | 368 / 7,360 | 7,296 | Epilepsy，1,195 | 12,000 / 500 | 2,001 | 2,300 |
+| SleepEDF | 1,280 / 25,612 | 25,600 | N1，336 | 12,000 / 350 | 2,001 | 8,910 |
+
+下表以百分数报告，保留三位小数。用每个模型保存的测试预测重新计算，逐行核对测试真值顺序。
+
+| 数据集 | 分类器 | 原始 accuracy | 增强 accuracy | 原始 macro-F1 | 增强 macro-F1 |
+|---|---|---:|---:|---:|---:|
+| ECG | TS-TCC | 97.758 | 97.902 | 66.915 | 67.765 |
+| ECG | EEGNet | 89.453 | 81.094 | 25.710 | 24.024 |
+| Epilepsy | TS-TCC | 95.870 | 96.348 | 93.225 | 94.393 |
+| Epilepsy | EEGNet | 20.217 | 95.391 | 16.817 | 92.365 |
+| SleepEDF | TS-TCC | 83.614 | 82.189 | 71.326 | 69.552 |
+| SleepEDF | EEGNet | 50.426 | 78.373 | 50.163 | 64.535 |
+
+ECG 从 MIT-BIH 记录、Epilepsy 从 CSV 重跑预处理，按波形与标签核对各划分成员后沿用存档顺序和 5% 索引。SleepEDF 从服务器已有的 PT 划分重跑少标签抽样并对照存档索引。三套 5% 训练子集均已按索引逐行核对。原加载器丢弃不满一批的训练样本，所以导出伪标签数略小于训练集。本次所有伪标签波形均匹配本次训练集，与各自测试集波形完全相同的行数均为 0。全部 MAT 类别与对应伪标签 PT 精确一致。三套增强集原始前缀、生成尾部的条件标签全部一致；重建增强波形的最大绝对差均为 0，包含 SleepEDF 的 AE 解码。
+
+ECG EEGNet 是额外实验，5% 训练子集缺少 Q 类。训练仅对出现的类别计算逆频率权重，保留五类输出与完整测试集。ECG 和 Epilepsy 的原始预处理在切分前拟合归一化统计，SleepEDF 的上游受试者划分缺少可追溯清单。此次从本轮 5% 模型重新产生伪标签和生成样本，各数值只对应这一颗种子；论文逐种子均值的复现仍需对应的历史运行清单。
+
+服务器记录在 `/root/BioDiff/runs/full-5p-seed123/`。每个数据集目录中的 `*.command.json` 保存实际参数和工作目录，`split.json`、`train_5p_indices.npy` 和 `handoff.json` 记录划分与生成器输入，`result.json` 和 `final-check.json` 保存分类结果和验收值。在该运行目录执行 `OMP_NUM_THREADS=1 python verify_results.py` 可重算 `metrics.csv` 中十二组指标及预测指纹。实测环境为 PyTorch 2.4.1+cu121、NumPy 1.24.4、scikit-learn 1.3.2。运行使用 f81c20e 与其中记录的 `eegnet-ecg.patch`。
+
 ## 工作区和版本依据
 
 2026-12-08 在作者已连接的 VS Code Remote-SSH 窗口对三个目录分别执行 `pwd -P`、目录枚举及 `git --no-optional-locks status -sb`。三个路径分别为 `/root/DTS`（模型、配置、Notebook、生成结果、权重）、`/root/Diff-TCC`（预处理、划分、增强 PT、分类代码、运行快照与预测）、`/root/BioDiff`（data、data_preprocess、requirement.txt）。三个目录均返回 “not a git repository”。没有可引用的 commit 或可计算的 dirty diff。VS Code 标示一个未保存的编辑项；整理依据为磁盘版本。源工作区未写入。本地交付目录起初仅有 .git，main 无提交。桌面其他目录与 ZIP 未用作代码来源。

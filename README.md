@@ -1,8 +1,8 @@
 # BioDiff
 
-BioDiff 用少标签分类器为训练信号生成伪标签，按类别训练扩散模型，再用生成样本增强下游分类。此仓库整理自作者打开的 DTS、Diff-TCC 和 BioDiff 工作区。保留了原实现的 `Diffusion_TS`、`DecoderBlock`、`FourierLayer`、`Trainer`、`base_Model` 和 `TC`。历史结果的版本依据、划分重叠、检查点兼容性和论文数值差异见 [验收记录](ACCEPTANCE.md)。
+BioDiff 用少标签分类器给训练信号生成伪标签，按类别训练扩散模型，再用生成波形增强 TS-TCC 或 EEGNet。生成器的核心实现是 [Bio-Decompose](generation/Models/interpretable_diffusion/bio_decompose.py) 与 [Amplitude-Spectrum Loss](generation/Models/interpretable_diffusion/amplitude_spectrum_loss.py)。
 
-首次运行请从[最短可运行示例](#最短可运行示例)开始。它会自行生成输入，覆盖预处理、伪标签、扩散训练及采样、生成增强和两种下游分类。复核真实数据实验时，请先看[数据文件清单](data/README.md)，确认持有相应的分类 PT、训练 MAT，以及 SleepEDF 的 AE 权重。拿到公开代码即可验证方法流程。按论文原条件复现全部数值，还缺 SleepEDF 受试者划分、兼容的历史生成器检查点和逐图运行清单；已独立重算的结果见[验收记录](ACCEPTANCE.md)。
+**第一次运行**可直接使用下方的 CPU 示例，所需波形由脚本生成。**运行真实数据**时，ECG 和 Epilepsy 可从原始数据开始；SleepEDF 需要已有的 PT 划分和配套 AE 权重。每套新的 5% 实验都自行导出训练 MAT。数据清单、三个真实数据集的完整训练结果及已知限制见[数据说明](data/README.md)和[验收记录](ACCEPTANCE.md)。
 
 ## 从哪里读起
 
@@ -75,27 +75,41 @@ Epilepsy 和 ECG 的预处理沿用 `train_100perc.pt`、`val_100perc.pt`、`tes
 
 ## 从训练信号到增强分类
 
-以下为 Epilepsy 5% 的命令，默认分类器轮数和扩散设置取自原配置。使用 CPU 时在每条 `classification/main.py` 命令加 `--device cpu`。正式短标签实验应先决定采用哪套划分，尤其是 ECG。
-
-**1 · 生成伪标签。** 在 classification 目录运行。全训练集用于自监督预训练，原始 5% 子集用于微调。伪标签阶段用微调权重预测 train.pt，保留原训练加载器的 shuffle 和 drop_last。输出顺序可能改变，也可能丢掉不足一批的尾部。
+以下命令在同一个 shell 中从仓库根目录执行。将 `dataset` 取为 `Epilepsy`、`ECG` 或 `SleepEDF`，`device` 按环境取 `cuda` 或 `cpu`。为每次实验准备独立的数据副本和新的运行目录，伪标签及增强后的 PT 都会写入该数据目录。SleepEDF 的三个生成与增强命令读取同一份 AE 权重。
 
 ```sh
-cd classification
-for mode in self_supervised ft_5p gen_pseudo_labels; do
-  python main.py --selected_dataset Epilepsy --data_path ../data \
-    --experiment_description Epilepsy_5p --run_description run1 --seed 123 \
-    --training_mode "$mode" --subset original --pseudo-percent 5p || exit 1
-done
-cd ..
-python pipeline/pseudo_to_mat.py Epilepsy data/Epilepsy/pseudo_train_5p.pt runs/pseudo_5p_epilepsy.mat
+dataset=Epilepsy
+device=cuda
+seed=123
+data_dir="data/$dataset"
+run="runs/${dataset}_5p_seed${seed}"
+ae_weights=data/generation/SleepEDF/AE.pth
+case "$dataset" in
+  Epilepsy) class_key=Epilepsy ;;
+  ECG)      class_key=F ;;
+  SleepEDF) class_key=N1 ;;
+esac
+mkdir -p "$run"
 ```
 
-**2 · 训练并采样。** MAT 按类保存，分类的 N,C,T 转成生成器的 N,T,1。原流程按一个指定类别训练一个模型。类别来自训练文件和 MAT 键，采样函数没有标签参数。每个新训练使用独立目录，采样核对 run.json 中的类别和模型配置。
+**1 · 生成伪标签。** 全训练集用于自监督预训练，原始 5% 子集用于微调。伪标签阶段用微调权重预测 train.pt，保留原训练加载器的 shuffle 和 drop_last。输出顺序可能改变，也可能丢掉不足一批的尾部。
+
+```sh
+for mode in self_supervised ft_5p gen_pseudo_labels; do
+  python classification/main.py --selected_dataset "$dataset" --data_path data \
+    --logs_save_dir "$run" --experiment_description original --run_description run1 --seed "$seed" \
+    --device "$device" --training_mode "$mode" --subset original --pseudo-percent 5p || exit 1
+done
+python pipeline/pseudo_to_mat.py "$dataset" "$data_dir/pseudo_train_5p.pt" "$run/pseudo_5p.mat"
+```
+
+**2 · 训练并采样。** MAT 按类保存，分类的 N,C,T 转成生成器的 N,T,1。一个模型训练一个指定类别。采样从 `run.json` 核对类别和模型配置；`--ae-weights` 仅由 SleepEDF 使用。
 
 ```sh
 for stage in train sample; do
-  python generation/run.py "$stage" --config generation/Config/Epilepsy.yaml \
-    --mat runs/pseudo_5p_epilepsy.mat --class-key Epilepsy --run runs/Epilepsy_5p --seed 123 || exit 1
+  python generation/run.py "$stage" --config "generation/Config/$dataset.yaml" \
+    --mat "$run/pseudo_5p.mat" --class-key "$class_key" --run "$run/generation" \
+    --ae-weights "$ae_weights" --device "$device" --seed "$seed" || exit 1
 done
 ```
 
@@ -104,31 +118,31 @@ done
 **3 · 增强、微调和评估。** 生成样本追加在原始少标签子集后，类别从同一运行的 run.json 读取。SleepEDF 的增强命令也需相同 AE 权重。使用新的 run 名称保存增强结果，复制这一次微调所需的预训练权重目录。
 
 ```sh
-python pipeline/augment.py runs/Epilepsy_5p data/Epilepsy/train_5perc.pt data/Epilepsy/train_5perc_Ours.pt
-cd classification
-mkdir -p experiments_logs/Epilepsy_5p_aug/run1
-cp -R experiments_logs/Epilepsy_5p/run1/self_supervised_seed_123 experiments_logs/Epilepsy_5p_aug/run1/
-python main.py --selected_dataset Epilepsy --data_path ../data --experiment_description Epilepsy_5p_aug \
-  --run_description run1 --seed 123 --training_mode ft_5p --subset Ours
-cd ..
-python verification/recompute.py classification/experiments_logs/Epilepsy_5p_aug --mode ft_5p
+python pipeline/augment.py "$run/generation" "$data_dir/train_5perc.pt" "$data_dir/train_5perc_Ours.pt" --ae-weights "$ae_weights"
+mkdir -p "$run/augmented/run1"
+cp -R "$run/original/run1/self_supervised_seed_$seed" "$run/augmented/run1/"
+python classification/main.py --selected_dataset "$dataset" --data_path data --logs_save_dir "$run" \
+  --experiment_description augmented --run_description run1 --seed "$seed" --device "$device" --training_mode ft_5p --subset Ours
+python verification/recompute.py "$run/augmented" --mode ft_5p
 ```
 
 实验输出位于 `<experiment>/<run>/<mode>_seed_<seed>/`，包含 saved_models、labels 和分类报告。逐种子命令分别运行 123–127，再对同一条件汇总。生成增强历史文件对应 100p 路径；以上 5% 命令说明可执行的数据流，与历史产物的对应程度见验收记录。
 
 ### 用 EEGNet 比较原始训练集和增强训练集
 
-从根目录运行。两次训练只替换训练 PT，验证集、测试集、种子和检查点选择规则相同。输出目录须为新目录；每次输出最佳验证检查点、逐条测试预测、accuracy、macro-F1 与 weighted-F1。SleepEDF 使用解码回 3000 点波形后的增强 PT。
+沿用上节的 `dataset`、`data_dir`、`run`、`device` 和 `seed`。两次训练只替换训练 PT，验证集、测试集、种子和检查点选择规则相同。输出目录须为新目录；每次输出最佳验证检查点、逐条测试预测、accuracy、macro-F1 与 weighted-F1。SleepEDF 使用解码回 3000 点波形后的增强 PT。
 
 ```sh
 for set in train_5perc train_5perc_Ours; do
-  python classification/eegnet.py --dataset Epilepsy --train "data/Epilepsy/${set}.pt" \
-    --val data/Epilepsy/val.pt --test data/Epilepsy/test.pt \
-    --seed 123 --output "runs/eegnet/${set}" || exit 1
+  python classification/eegnet.py --dataset "$dataset" --train "$data_dir/${set}.pt" \
+    --val "$data_dir/val.pt" --test "$data_dir/test.pt" --device "$device" \
+    --seed "$seed" --output "$run/eegnet/$set" || exit 1
 done
 ```
 
 模型取自 DTS 的单通道 `EEGNetForSignal`。原 Notebook 对 MAT 重切 70/15/15 并按 Non_Epilepsy、Epilepsy 编号；增强实验沿用 BioDiff 预先划分的 PT 和其中的数字标签（Epilepsy=0）。逐样本 Z-score、逆频率抽样、加权交叉熵和按验证准确率选权重沿用原训练流程。模型来源和历史验证范围见[验收记录](ACCEPTANCE.md)。
+
+ECG 的 EEGNet 是额外的单通道心拍实验，输入长 300 点，输出 N、S、V、F、Q 五类。存档的 5% 子集里没有 Q 类心拍。训练时只对出现的类别计算逆频率权重，测试时保留 Q 类样本，按五类预测评价。
 
 分类目录还提供 Diff-TCC 工作区实际运行的 TS-TCC 自监督预训练、少标签微调和伪标签流程。该分支中的 CA-TCC 监督对比损失已被原作者注释；名为 SupCon 的模式实际执行交叉熵。论文 §4 的 TS-TCC、图 10 的 EEGNet 以及表 5 的 CA-TCC 基线应分别引用。
 
@@ -163,3 +177,7 @@ python verification/figure7.py runs/fig7/evaluation_results.npy
 ```
 
 六本开发 Notebook 的历史版本可在 Git 中查阅（四本 Tutorial 见 `a7f3010`，图 3 和图 7 见 `6c4ad7e`）。
+
+## 代码来源与许可
+
+生成器沿用 Diffusion-TS，分类流程沿用 TS-TCC / CA-TCC，单通道 EEGNet 来自作者的实验实现。已有的来源和许可文件保存在 [third_party](third_party) 与 [generation/LICENSE](generation/LICENSE)。BioDiff 作者代码许可、部分上游组件以及真实数据与权重的分发条件待确认，详见[验收记录](ACCEPTANCE.md)。

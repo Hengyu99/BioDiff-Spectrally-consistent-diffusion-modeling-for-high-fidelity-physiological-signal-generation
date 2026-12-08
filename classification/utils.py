@@ -1,52 +1,19 @@
 import logging
 import os
-import random
 import sys
+from pathlib import Path
+from shutil import copy
 
 import numpy as np
 import pandas as pd
 import torch
 from sklearn.metrics import classification_report, cohen_kappa_score, confusion_matrix, accuracy_score
-from torch import nn
 
 
 def set_requires_grad(model, dict_, requires_grad=True):
     for param in model.named_parameters():
         if param[0] in dict_:
             param[1].requires_grad = requires_grad
-
-
-def loop_iterable(iterable):
-    while True:
-        yield from iterable
-
-
-def fix_randomness(SEED):
-    random.seed(SEED)
-    np.random.seed(SEED)
-    torch.manual_seed(SEED)
-    torch.cuda.manual_seed(SEED)
-    torch.backends.cudnn.deterministic = True
-
-
-def init_weights(m):
-    for name, param in m.named_parameters():
-        nn.init.uniform_(param.data, -0.08, 0.08)
-        # if name=='weight':
-        #     nn.init.kaiming_uniform_(param.data)
-        # else:
-        #     torch.nn.init.zeros_(param.data)
-
-
-def count_parameters(model):
-    return sum(p.numel() for p in model.parameters() if p.requires_grad)
-
-
-def epoch_time(start_time, end_time):
-    elapsed_time = end_time - start_time
-    elapsed_mins = int(elapsed_time / 60)
-    elapsed_secs = int(elapsed_time - (elapsed_mins * 60))
-    return elapsed_mins, elapsed_secs
 
 
 def _calc_metrics(pred_labels, true_labels, log_dir, home_path):
@@ -100,84 +67,14 @@ def _logger(logger_name, level=logging.DEBUG):
     return logger
 
 
-from shutil import copy
-
-
 def copy_Files(destination, data_type):
-    destination_dir = os.path.join(destination, "model_files")
-    os.makedirs(destination_dir, exist_ok=True)
-    copy("main.py", os.path.join(destination_dir, "main.py"))
-    # copy("args.py", os.path.join(destination_dir, "args.py"))
-    copy("trainer/trainer.py", os.path.join(destination_dir, "trainer.py"))
-    copy(f"config_files/{data_type}_Configs.py", os.path.join(destination_dir, f"{data_type}_Configs.py"))
-    copy("dataloader/augmentations.py", os.path.join(destination_dir, "augmentations.py"))
-    copy("dataloader/dataloader.py", os.path.join(destination_dir, "dataloader.py"))
-    copy(f"models/model.py", os.path.join(destination_dir, f"model.py"))
-    copy("models/loss.py", os.path.join(destination_dir, "loss.py"))
-    copy("models/TC.py", os.path.join(destination_dir, "TC.py"))
-
-    
-import torch
-from torch.utils.data import DataLoader
-from torch.utils.data import Dataset
-import os
-import numpy as np
-
-
-class Load_Dataset(Dataset):
-    def __init__(self, dataset):
-        super(Load_Dataset, self).__init__()
-        X_train = dataset["samples"]
-        y_train = dataset["labels"]
-
-        # 确保数据为Tensor并统一维度
-        if isinstance(X_train, np.ndarray):
-            X_train = torch.from_numpy(X_train).float()
-        if isinstance(y_train, np.ndarray):
-            y_train = torch.from_numpy(y_train).long()
-
-        # 统一形状为 (samples, channels, seq_len)
-        if len(X_train.shape) == 2:  # 无channels维度
-            X_train = X_train.unsqueeze(1)  # (samples, 1, seq_len)
-        elif X_train.shape[1] != min(X_train.shape):  # channels不在中间维度
-            X_train = X_train.permute(0, 2, 1)  # 确保channels在第二维
-
-        self.x_data = X_train
-        self.y_data = y_train
-        self.len = X_train.shape[0]
-
-    def __getitem__(self, index):
-        return self.x_data[index], self.y_data[index]
-
-    def __len__(self):
-        return self.len
-
-def data_generator(data_path,train_mode = 'origin', percentage = '',num = '', batch_size = 32):
-
-    if train_mode == 'origin':
-        train_dataset = torch.load(os.path.join(data_path, f"train_{percentage}perc.pt"))
-    elif train_mode == 'pseudo':
-        train_dataset = torch.load(os.path.join(data_path, f"pseudo_train_{percentage}.pt"))
-    elif train_mode == 'mix':
-        train_dataset = torch.load(os.path.join(data_path, f"{num}_mix_train_{percentage}.pt"))
-    print('train_dataset shape:',train_dataset['samples'].shape)
-        
-    valid_dataset = torch.load(os.path.join(data_path, "val.pt"))
-    test_dataset = torch.load(os.path.join(data_path, "test.pt"))
-
-    train_dataset = Load_Dataset(train_dataset)
-    valid_dataset = Load_Dataset(valid_dataset)
-    test_dataset = Load_Dataset(test_dataset)
-
-    train_loader = torch.utils.data.DataLoader(dataset=train_dataset, batch_size=batch_size,
-                                               shuffle=True, drop_last=True,
-                                               num_workers=0)
-    valid_loader = torch.utils.data.DataLoader(dataset=valid_dataset, batch_size=batch_size,
-                                               shuffle=False, drop_last=True,
-                                               num_workers=0)
-
-    test_loader = torch.utils.data.DataLoader(dataset=test_dataset, batch_size=batch_size,
-                                              shuffle=False, drop_last=False,
-                                              num_workers=0)
-
-    return train_loader, valid_loader, test_loader
+    """Save the source files recorded alongside the original pretraining runs."""
+    source = Path(__file__).resolve().parent
+    destination_dir = Path(destination) / "model_files"
+    destination_dir.mkdir(parents=True, exist_ok=True)
+    for filename in (
+        "main.py", "trainer/trainer.py", f"config_files/{data_type}_Configs.py",
+        "dataloader/augmentations.py", "dataloader/dataloader.py",
+        "models/model.py", "models/loss.py", "models/TC.py",
+    ):
+        copy(source / filename, destination_dir)

@@ -10,9 +10,6 @@ from Models.AE import Autoencoder
 from Utils.masking_utils import noise_mask
 
 
-device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-
-
 class _SingleClassDataset(Dataset):
     """One MAT class per run. The denoiser receives (batch, time, feature)."""
 
@@ -37,6 +34,7 @@ class _SingleClassDataset(Dataset):
         mat_file=None,
         class_key=None,
         ae_weights="AE.pth",
+        ae_device=None,
     ):
         super().__init__()
         assert period in ['train', 'test'], 'period must be train or test.'
@@ -50,7 +48,7 @@ class _SingleClassDataset(Dataset):
         # YAML retains window and proportion for compatibility. The MAT array
         # supplies the actual length and contains the entire selected class.
         key = self.default_class if class_key is None else class_key
-        options = {"ae_weights": ae_weights} if self.uses_autoencoder else {}
+        options = {"ae_weights": ae_weights, "ae_device": ae_device} if self.uses_autoencoder else {}
         self.rawdata, self.scaler = self.read_data(data_root, mat_file, key, **options)
         self.window, self.var_num = self.rawdata.shape[1], self.rawdata.shape[2]
 
@@ -151,11 +149,12 @@ class SleepEDFDataset(_SingleClassDataset):
     uses_autoencoder = True
 
     @staticmethod
-    def read_data(filepath, mat_file, class_key, ae_weights):
+    def read_data(filepath, mat_file, class_key, ae_weights, ae_device=None):
         path = mat_file or os.path.join(filepath, "pseudo_100p_SleepEDF.mat")
         data = io.loadmat(path)[class_key]
         print("data shape: ", data.shape)
         # Map waveform epochs (N, 1, 3000) to latent features (N, 128).
+        device = ae_device or torch.device('cuda' if torch.cuda.is_available() else 'cpu')
         model = Autoencoder(1, 128, 128, data.shape[-1]).to(device)
         model.load_state_dict(torch.load(ae_weights, map_location=device))
         model.eval()

@@ -40,9 +40,9 @@ for split in ("train", "val", "test"):
     shutil.copyfile(data / f"{split}_100perc.pt", data / f"{split}.pt")
 
 def classifier(mode, subset, experiment):
-    run("main.py", "--device", args.device, "--selected_dataset", "Epilepsy", "--data_path", out / "data",
+    run("classification/main.py", "--device", args.device, "--selected_dataset", "Epilepsy", "--data_path", out / "data",
         "--logs_save_dir", logs, "--experiment_description", experiment, "--run_description", "run1",
-        "--training_mode", mode, "--subset", subset, "--epochs", "1", "--seed", "123", cwd=root / "classification")
+        "--training_mode", mode, "--subset", subset, "--epochs", "1", "--seed", "123")
 
 classifier("self_supervised", "original", "Epilepsy_5p")
 classifier("ft_5p", "original", "Epilepsy_5p")
@@ -89,5 +89,5 @@ for labels_dir in (logs / "Epilepsy_5p_aug/run1/ft_5p_seed_123/labels", out / "e
     pred = np.load(labels_dir / "predicted_labels.npy")
     assert pred.shape == truth.shape and np.isin(pred, [0, 1]).all()
 print(f"Verified {n} original + {len(generated)} generated rows ({key}), "
-      f"{len(truth)} real test labels per classifier; "
+      f"{len(truth)} held-out test labels per classifier; "
       f"{config['model']['params']['sampling_timesteps']} reverse steps.")
