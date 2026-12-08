@@ -335,16 +335,10 @@ class DecoderBlock(nn.Module):
         x = x + a
         a, att = self.attn2(self.ln1_1(x, timestep), encoder_output, mask=mask)
         x = x + a
-#         若进化为de-com 下面这行注释
-        # x = x + self.mlp(self.ln2(x))
-        # return x
-        
-        # bio-de
+        # Bio-Decompose: two length-L branches share the hidden dimension H.
+        # The gated spectrum contributes to season and is subtracted before
+        # the other branch is projected onto the single base-band channel.
         x1, x2 = self.proj(x).chunk(2, dim=1)
-        # print(x1.shape,x2.shape) # B L H
-        # trend, season = self.trend(x1), self.seasonal(x2)
-        # print(trend.shape,season.shape) # trend: B L 1; season: B L H
-        
         season = self.seasonal(x2)          # (B, L, H)
         residual = x1 - season              # (B, L, H)
         trend = self.trend_map(residual)    # (B, L, 1)

@@ -2,6 +2,27 @@
 
 BioDiff 用少标签分类器为训练信号生成伪标签，按类别训练扩散模型，再用生成样本增强下游分类。此仓库整理自作者打开的 DTS、Diff-TCC 和 BioDiff 工作区。保留了原实现的 `Diffusion_TS`、`DecoderBlock`、`FourierLayer`、`Trainer`、`base_Model` 和 `TC`。历史结果的版本依据、划分重叠、检查点兼容性和论文数值差异见 [验收记录](ACCEPTANCE.md)。
 
+## 从哪里读起
+
+| 想做什么 | 从这里开始 | 关键输出 |
+|---|---|---|
+| 验证安装与完整流程 | [最短示例](#最短可运行示例) · [执行脚本](verification/smoke.py) | 可重复生成的测试预测 |
+| 找论文核心实现 | [解码器](generation/Models/interpretable_diffusion/transformer.py) 的 `DecoderBlock.forward` · [损失](generation/Models/interpretable_diffusion/gaussian_diffusion.py) 的 `Diffusion_TS._train_loss` | clean signal 估计与标量 ASL |
+| 使用自己的划分训练 | [数据约定](#数据与划分) · [训练命令](#从训练信号到增强分类) | 单类生成器、增强训练集、逐种子指标 |
+| 复核图表 | [实验入口](#论文实验入口) · [验收记录](ACCEPTANCE.md) | 重算值、历史配置及已知差异 |
+
+### 一条样本在项目中的流向
+
+| 阶段 | 输入 → 输出 | 代码入口 |
+|---|---|---|
+| 预处理和少标签抽样 | 波形 → train/val/test 和训练子集，PT 内为 `samples[N,1,T]`、`labels[N]` | [data_preprocess](data_preprocess) |
+| 自监督、微调、伪标签 | 整个训练集预训练 → 少标签微调 → 对训练波形预测类别 | [classification/main.py](classification/main.py) |
+| 按类别分组 | 伪标签 PT → 按类别命名的 MAT 数组；保持每个类内的行序 | [pseudo_to_mat.py](pipeline/pseudo_to_mat.py) |
+| 单类扩散生成 | 选择一个 MAT 键 → 归一化 `[N,L,1]` → EMA 采样 `generated.npy`；类别写入同目录 run.json | [run.py](generation/run.py) · [三套 YAML](generation/Config) |
+| 增强与评估 | 生成波形转回 `[N,1,T]` → 追加到少标签子集 → 分类预测 → accuracy 与 macro-F1 | [augment.py](pipeline/augment.py) · [recompute.py](verification/recompute.py) |
+
+这里 N 是样本数，T 是波形长度，L 是扩散模型的序列长度。Epilepsy 和 ECG 的 L 等于 T；SleepEDF 先把 3000 点波形编码为 128 维，增强时再用配套 AE 解码。分类用的原始划分与生成器使用的单类 MAT 可能来自不同批实验，历史匹配情况见验收记录。
+
 ## 最短可运行示例
 
 在仓库根目录执行以下命令。CPU 验收环境为 macOS arm64、Python 3.9 和 PyTorch 2.0.1。例子用程序生成的波形、一个分类训练轮次、一个生成器优化步和两个扩散时间步，经过与正式实验相同的 Python 入口。工作目录必须是新目录。结果包括中间 PT、MAT、生成器和 EMA 检查点、生成数组、增强分类器、逐样本预测和报告。

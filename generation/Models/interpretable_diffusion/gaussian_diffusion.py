@@ -255,30 +255,27 @@ class Diffusion_TS(nn.Module):
         )
 
     def _train_loss(self, x_start, t, target=None, noise=None, padding_masks=None):
-#         DDPM
-        # noise = default(noise, lambda: torch.randn_like(x_start))
-        # x = self.q_sample(x_start=x_start, t=t, noise=noise)  # noise sample
-        # model_out = self.output(x, t, padding_masks)
-        # train_loss = self.loss_fn(model_out, noise, reduction='none')
-        
+        """ASL on clean-signal predictions. x_start and noise have shape (B, L, C)."""
         noise = default(noise, lambda: torch.randn_like(x_start))
         if target is None:
             target = x_start
 
         x = self.q_sample(x_start=x_start, t=t, noise=noise)  # noise sample
         model_out = self.output(x, t, padding_masks)
-        # print(self.loss_beta, self.loss_gamma)
-        train_loss = self.loss_fn(model_out, target, beta=self.loss_beta, gamma=self.loss_gamma, reduction='none')
+        # Apply the same focal modulation to time, real FFT and imaginary FFT errors.
+        loss_args = {"reduction": "none"}
+        if self.loss_type == "weighted_focal_l1":
+            loss_args.update(beta=self.loss_beta, gamma=self.loss_gamma)
+        train_loss = self.loss_fn(model_out, target, **loss_args)
 
-        fourier_loss = torch.tensor([0.])
         if self.use_ff:
-            fft1 = torch.fft.fft(model_out.transpose(1, 2), norm='forward')
-            fft2 = torch.fft.fft(target.transpose(1, 2), norm='forward')
-            fft1, fft2 = fft1.transpose(1, 2), fft2.transpose(1, 2)
-            fourier_loss = self.loss_fn(torch.real(fft1), torch.real(fft2), beta=self.loss_beta, gamma=self.loss_gamma, reduction='none') \
-               + self.loss_fn(torch.imag(fft1), torch.imag(fft2), beta=self.loss_beta, gamma=self.loss_gamma, reduction='none')
-            train_loss +=  self.ff_weight * fourier_loss
-        
+            # Move time to the FFT axis, then restore (B, L, C) for elementwise weighting.
+            pred_fft = torch.fft.fft(model_out.transpose(1, 2), norm="forward").transpose(1, 2)
+            target_fft = torch.fft.fft(target.transpose(1, 2), norm="forward").transpose(1, 2)
+            real_loss = self.loss_fn(pred_fft.real, target_fft.real, **loss_args)
+            imag_loss = self.loss_fn(pred_fft.imag, target_fft.imag, **loss_args)
+            train_loss += self.ff_weight * (real_loss + imag_loss)
+
         train_loss = reduce(train_loss, 'b ... -> b (...)', 'mean')
         train_loss = train_loss * extract(self.loss_weight, t, train_loss.shape)
         return train_loss.mean()
