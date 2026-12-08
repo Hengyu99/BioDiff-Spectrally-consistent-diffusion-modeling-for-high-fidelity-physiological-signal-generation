@@ -105,3 +105,19 @@ python "$BD_RUN/regression_check.py"
 - 图 10 / 表 5 的 EEGNet 候选有两份。DTS/EEGNet-main 面向多通道运动想象；DTS/分类病理/EEGNet.ipynb 明确选择 Epilepsy、100p，使用单通道 EEGNetForSignal。新入口采用后者，模型参数和前向计算沿用原类。原实验读伪标签 MAT、分层切分并报告 weighted-F1；本仓库新入口在固定 BioDiff PT 上训练、验证、测试，并同时报告 macro-F1。未发现足以认定图 10 每个点或表 5 对应这份训练入口的逐种子清单。工作区所附多通道实现的版权声明保存在 [EEGNet-LICENSE](third_party/EEGNet-LICENSE)；作者适配部分随本仓库作者许可待定。
 - 原三本数据集 Tutorial 的训练与采样现由 generation/run.py 负责，数组评价由 evaluation/quality.py 负责。原 Sleep-loss-analyze 的 12 组 β/γ 和 5 组 reg_weight 设定迁入 evaluation/sleep_sensitivity.py。原 Notebook 手填的柱图数据不作为测量输出。清理前版本可从 a7f3010 查阅。
 - 原 Tutorial 的 DTW 将 [N,L,1] 取为 [:,0,:]，结果无法解释为整段波形 DTW；Sleep 敏感性评估用每项 200 对，单数据集教程分别用 1000/1000/1400 对。修正建议是另行报告按完整时间轴重算的结果。当前入口保留历史计算。
+
+## 实际训练与论文模块命名
+
+在服务器提交 db83aaa 上，Epilepsy 从真实 CSV 开始，自监督预训练、原始 5% 微调、伪标签、扩散训练、保存并恢复 EMA、完整反向采样和两套增强分类全部执行。ECG 和 SleepEDF 从原始工作区已预处理的固定 PT 开始，复用其自监督检查点，再重新执行微调、伪标签、生成、增强和测试。三组生成器各做一个优化步，分类阶段各跑一个 epoch。验收类别按这次伪标签结果选择，正式运行的条件类别见前表。
+
+| 数据集 | 实际反向时间步 | 原始 5% + 本次新生成 | 下游分类与真实测试数 |
+|---|---:|---:|---|
+| Epilepsy | 500 | 368 + 16（Non_Epilepsy） | TS-TCC 与 EEGNet，各 2300 |
+| ECG | 500 | 2989 + 83（V） | TS-TCC，18687 |
+| SleepEDF | 350 | 1280 + 128（N3，AE 解码） | TS-TCC 与 EEGNet，各 8910 |
+
+运行目录为服务器 /tmp/biodiff-eegnet-Z9KNKH。运行命令为 `python verification/smoke.py "$bd_check/pipeline" --epilepsy-csv /root/BioDiff/data_preprocess/epilepsy/data_files/epilepsy_data.csv --device cuda --full-diffusion`；另两组的逐条命令和参数保存在同目录 remaining.py。三组均核对测试标签顺序与预测数量。两种长度的 EEGNet 在相同权重和输入下与原 Notebook 的 logits 最大差为 0。三个数据集抽取的 Log-PSD 均值与方差在固定输入下与各自原单元差为 0。敏感性图已从服务器两份历史 CSV 分别绘制。
+
+生成器保留 Diffusion_TS、DecoderBlock 和 FourierLayer 的名称与参数键。训练调用链现为 DecoderBlock.forward → [bio_decompose](generation/Models/interpretable_diffusion/bio_decompose.py)，Diffusion_TS._train_loss → [amplitude_spectrum_loss](generation/Models/interpretable_diffusion/amplitude_spectrum_loss.py)。YAML 的 weighted_focal_l1 选择 ASL 的误差函数，use_ff 打开频域项。与论文逐式核对时，应同时参考上文关于门、梯度和频域加权的差异。
+
+整理前后以 PyTorch 2.0.1、CPU 单线程、seed 1729、时间步 [7,41]、固定线性输入及同一噪声执行反传、梯度裁剪和一次 Adam 更新。ECG、Epilepsy、SleepEDF 的损失依次为 0.0370442979、0.0466641039、0.0432497859。三组参数均发生更新；同数据集新旧实现的损失精确相同，所有有梯度参数的梯度字节和更新后的整个 state_dict 字节分别完全一致。原 synthetic.npz 参考检查的所有字段再次通过。

@@ -8,7 +8,7 @@ model:
     d_model: 64  # 
     timesteps: 350
     sampling_timesteps: 350
-    loss_type: 'weighted_focal_l1'
+    loss_type: 'weighted_focal_l1'  # Amplitude-Spectrum Loss with use_ff enabled
     # loss_type: 'l1'
     # loss_type: 'l2'
     loss_beta: 0.3

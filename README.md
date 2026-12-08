@@ -7,7 +7,7 @@ BioDiff 用少标签分类器为训练信号生成伪标签，按类别训练扩
 | 想做什么 | 从这里开始 | 关键输出 |
 |---|---|---|
 | 验证安装与完整流程 | [最短示例](#最短可运行示例) · [执行脚本](verification/smoke.py) | 可重复生成的测试预测 |
-| 找论文核心实现 | [解码器](generation/Models/interpretable_diffusion/transformer.py) 的 `DecoderBlock.forward` · [损失](generation/Models/interpretable_diffusion/gaussian_diffusion.py) 的 `Diffusion_TS._train_loss` | clean signal 估计与标量 ASL |
+| 找论文核心实现 | [Bio-Decompose](generation/Models/interpretable_diffusion/bio_decompose.py) 的 `bio_decompose` 和 `FourierLayer` · [Amplitude-Spectrum Loss](generation/Models/interpretable_diffusion/amplitude_spectrum_loss.py) 的 `amplitude_spectrum_loss` | clean signal 估计与标量 ASL |
 | 使用自己的划分训练 | [数据约定](#数据与划分) · [训练命令](#从训练信号到增强分类) | 单类生成器、增强训练集、逐种子指标 |
 | 复核图表 | [实验入口](#论文实验入口) · [验收记录](ACCEPTANCE.md) | 重算值、历史配置及已知差异 |
 
@@ -126,7 +126,7 @@ done
 
 | 方法或图表 | 新仓库中的入口 |
 |---|---|
-| 图 1–2，Bio-Decompose 和 ASL | `generation/Models/interpretable_diffusion/{transformer,gaussian_diffusion}.py` |
+| 图 1–2，Bio-Decompose 和 ASL | `DecoderBlock.forward → bio_decompose → FourierLayer`；`Diffusion_TS._train_loss → amplitude_spectrum_loss`。三份 YAML 中 `weighted_focal_l1`、`use_ff`、`loss_beta`、`loss_gamma` 共同指定 ASL |
 | 表 2、图 5，生成与质量评估 | `generation/run.py`；`cd generation && python -m evaluation.quality Epilepsy REAL.npy GENERATED.npy`。支持 PSD、历史 DTW、Context-FID 和 PCA/t-SNE/KDE |
 | 图 3、图 8，损失对照与敏感性 | `focal-question.ipynb` 使用原 SLEEP/SleepEDF_100p 下的 samples、l1、l2、focal。`cd generation && python -m evaluation.sleep_sensitivity --help`。train 执行两组网格，evaluate 从生成数组写指标 CSV，plot 从 CSV 绘图 |
 | 图 6，ECG QRS | `cd generation && python -m evaluation.ecg_qrs`；读取 ECG/ECG_{N,S,V,F,Q} 中的 samples 和 ddpm_fake_ecg.npy，输出 CSV 与模板图 |

@@ -3,7 +3,7 @@ import torch
 import torch.nn.functional as F
 
 from torch import nn
-from einops import reduce
+from Models.interpretable_diffusion.amplitude_spectrum_loss import amplitude_spectrum_loss, weighted_focal_l1_loss
 from tqdm.auto import tqdm
 from functools import partial
 from Models.interpretable_diffusion.transformer import Transformer
@@ -30,16 +30,6 @@ def cosine_beta_schedule(timesteps, s=0.008):
     alphas_cumprod = alphas_cumprod / alphas_cumprod[0]
     betas = 1 - (alphas_cumprod[1:] / alphas_cumprod[:-1])
     return torch.clip(betas, 0, 0.999)
-
-# β∈{0.1,0.3,0.5,0.7,1.0}
-# γ∈{0.5,1.0,1.5,2.0}
-def weighted_focal_l1_loss(inputs, targets, weights=None, activate='sigmoid', beta=.3, gamma=1.3,reduction=''):
-    loss = F.l1_loss(inputs, targets, reduction='none')
-    loss *= (torch.tanh(beta * torch.abs(inputs - targets))) ** gamma if activate == 'tanh' else \
-        (2 * torch.sigmoid(beta * torch.abs(inputs - targets)) - 1) ** gamma
-    if weights is not None:
-        loss *= weights.expand_as(loss)
-    return loss
 
 class Diffusion_TS(nn.Module):
     def __init__(
@@ -266,19 +256,9 @@ class Diffusion_TS(nn.Module):
         loss_args = {"reduction": "none"}
         if self.loss_type == "weighted_focal_l1":
             loss_args.update(beta=self.loss_beta, gamma=self.loss_gamma)
-        train_loss = self.loss_fn(model_out, target, **loss_args)
-
-        if self.use_ff:
-            # Move time to the FFT axis, then restore (B, L, C) for elementwise weighting.
-            pred_fft = torch.fft.fft(model_out.transpose(1, 2), norm="forward").transpose(1, 2)
-            target_fft = torch.fft.fft(target.transpose(1, 2), norm="forward").transpose(1, 2)
-            real_loss = self.loss_fn(pred_fft.real, target_fft.real, **loss_args)
-            imag_loss = self.loss_fn(pred_fft.imag, target_fft.imag, **loss_args)
-            train_loss += self.ff_weight * (real_loss + imag_loss)
-
-        train_loss = reduce(train_loss, 'b ... -> b (...)', 'mean')
-        train_loss = train_loss * extract(self.loss_weight, t, train_loss.shape)
-        return train_loss.mean()
+        return amplitude_spectrum_loss(model_out, target, t, self.loss_weight,
+                                       loss_fn=self.loss_fn, loss_args=loss_args,
+                                       use_ff=self.use_ff, ff_weight=self.ff_weight)
 
     def forward(self, x, **kwargs):
         b, c, n, device, feature_size, = *x.shape, x.device, self.feature_size

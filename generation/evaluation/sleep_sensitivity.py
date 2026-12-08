@@ -1,6 +1,7 @@
 """Train the two Sleep loss grids or evaluate their generated arrays."""
 import argparse
 import csv
+from copy import deepcopy
 from itertools import product
 from pathlib import Path
 import subprocess
@@ -21,18 +22,28 @@ def grid():
 
 def train(args):
     root = Path(__file__).resolve().parents[1]
+    baseline = yaml.safe_load(args.config.read_text())
+    if baseline["dataloader"]["train_dataset"]["params"]["name"] != "SleepEDF":
+        raise ValueError("expected a SleepEDF configuration")
     rows = {name: shape[0] for name, shape, _ in whosmat(args.mat)}[args.class_key]
     for name, params in grid():
-        config = yaml.safe_load((root / "Config/SleepEDF.yaml").read_text())
+        if args.run_name and name != args.run_name:
+            continue
+        config = deepcopy(baseline)
         config["model"]["params"].update(params)
         run = args.directory / name
         run.mkdir(parents=True, exist_ok=False)
         path = run / "config.yaml"
         path.write_text(yaml.safe_dump(config))
+        # Each grid run restores its final saved EMA for sampling.
+        steps, cycle = config["solver"]["max_epochs"], config["solver"]["save_cycle"]
+        if steps < 1 or cycle < 1 or steps % cycle:
+            raise ValueError("the final training step must save a checkpoint")
         for stage in ("train", "sample"):
             subprocess.run([sys.executable, str(root / "run.py"), stage, "--config", str(path),
                             "--run", str(run), "--mat", str(args.mat), "--class-key", args.class_key,
-                            "--ae-weights", str(args.ae_weights), "--size-every", str(rows)], check=True)
+                            "--ae-weights", str(args.ae_weights), "--size-every", str(rows),
+                            "--milestone", str(steps // cycle)], check=True)
 
 
 def evaluate(args):
@@ -41,6 +52,8 @@ def evaluate(args):
     results = []
     for name, params in grid():
         run = args.directory / name
+        if args.run_name and name != args.run_name:
+            continue
         array = run / "generated.npy"
         if not array.exists():
             array = run / "ddpm_fake_sleep.npy"
@@ -94,11 +107,14 @@ if __name__ == "__main__":
     commands = parser.add_subparsers(dest="stage", required=True)
     fit = commands.add_parser("train")
     fit.add_argument("directory", type=Path)
+    fit.add_argument("--config", type=Path, default=Path(__file__).resolve().parents[1] / "Config/SleepEDF.yaml")
+    fit.add_argument("--run-name", choices=[name for name, _ in grid()], help="Train only this grid point")
     fit.add_argument("--mat", type=Path, required=True)
     fit.add_argument("--ae-weights", type=Path, required=True)
     fit.add_argument("--class-key", required=True)
     score = commands.add_parser("evaluate")
     score.add_argument("directory", type=Path)
+    score.add_argument("--run-name", choices=[name for name, _ in grid()], help="Evaluate only this grid point")
     score.add_argument("--output", type=Path, required=True)
     chart = commands.add_parser("plot")
     chart.add_argument("csv", type=Path)
