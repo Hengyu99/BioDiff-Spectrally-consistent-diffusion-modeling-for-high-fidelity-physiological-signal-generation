@@ -40,7 +40,7 @@ The repository also includes the complete preprocessing datasets under `data_pre
 Download the training inputs (about 699 MB) and extract them at the repository root.
 
 ```sh
-curl -fL --retry 3 -o BioDiff-training-inputs.zip https://github.com/Hengyu99/BioDiff/releases/download/v1.0.0/BioDiff-training-inputs.zip
+curl -fL --retry 3 -o BioDiff-training-inputs.zip https://github.com/Hengyu99/BioDiff-Spectrally-consistent-diffusion-modeling-for-high-fidelity-physiological-signal-generation/releases/download/v1.0.0/BioDiff-training-inputs.zip
 unzip -n BioDiff-training-inputs.zip
 ```
 

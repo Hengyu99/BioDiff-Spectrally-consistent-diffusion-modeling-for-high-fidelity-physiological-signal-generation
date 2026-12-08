@@ -42,7 +42,7 @@ python verification/smoke.py runs/smoke
 CPU 示例会自行创建输入。要运行三套真实数据的训练，在仓库根目录下载并解压配套输入包（约 699 MB）：
 
 ```sh
-curl -fL --retry 3 -o BioDiff-training-inputs.zip https://github.com/Hengyu99/BioDiff/releases/download/v1.0.0/BioDiff-training-inputs.zip
+curl -fL --retry 3 -o BioDiff-training-inputs.zip https://github.com/Hengyu99/BioDiff-Spectrally-consistent-diffusion-modeling-for-high-fidelity-physiological-signal-generation/releases/download/v1.0.0/BioDiff-training-inputs.zip
 unzip -n BioDiff-training-inputs.zip
 ```
 
