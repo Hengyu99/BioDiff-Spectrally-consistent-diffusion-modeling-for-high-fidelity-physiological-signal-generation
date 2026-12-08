@@ -73,9 +73,28 @@ python verification/figure7.py private/evaluation_results_癫痫/evaluation_resu
 
 - 三套 YAML 为 3 层编码、3 层解码、4 头、64 维；论文写 4 层生成 Transformer。warmup=300 后用按 loss 触发的调度，论文写 warmup=500 与线性衰减。max_epochs 在 Trainer 中计优化步骤。ECG 配置为 1000 步，论文写 8000。需最终配置、环境和兼容的权重/源码快照，才能验证正式训练轨迹。
 - Bio-Decompose 的门为全矩阵 Linear(H,H)，在时间均值上求 sigmoid；偶数长度同时排除 DC 与 Nyquist。base 分支直接使用 x1-season，没有 detach。论文中逐通道门及梯度分离的表述需和此计算图核对。
-- ASL 默认调制为 (2·sigmoid(β|e|)−1)^γ；对前向归一化 FFT 的实、虚误差分别计算。频域乘 sqrt(L)/5，时间步权重为 sqrt(α)·sqrt(1−ᾱ)/(100β_t)。与式 13、17 及 §4.2 的 λ1=λ2=1 并非逐项相同。保留原行为；消融只切 loss_type 到 l1/l2 时还需核对 _train_loss 传入的 beta/gamma 关键字。
+- ASL 默认调制为 (2·sigmoid(β|e|)−1)^γ；对前向归一化 FFT 的实、虚误差分别计算。频域乘 sqrt(L)/5，时间步权重为 sqrt(α)·sqrt(1−ᾱ)/(100β_t)。与式 13、17 及 §4.2 的 λ1=λ2=1 并非逐项相同。ASL 保留原行为。原快照的 L1/L2 分支也收到 focal 专用的 beta/gamma 参数，会在运行时报错。23753ec 将这两个参数限定在 focal 分支，三个数据集的 L1/L2 均已做反向传播和短采样。
 - 分类端当前增强用 jitter 与分段排列，配置 max_seg 对 Epilepsy/SleepEDF/ECG 为 5/12/5。论文写 12/20/40 和弱增强 scaling=2。百分比实验的原加载器依据模式名直接选增强 PT；新增 `--subset original` 让初始少标签分类显式使用未增强子集。
 - 公开发布前请决定 BioDiff 作者代码的许可，并核实第三方组件分发条件。生成端沿用 Diffusion-TS 的 [原许可](generation/LICENSE)（源文件版权人原文为 XXX）及其 [来源说明](third_party/DTS.md)。TS2Vec 随该工作区提供，未发现独立许可文件；分类端的 [CA-TCC/TS-TCC 说明与引用](third_party/Diff-TCC.md) 随附，当前源码树未见对应 LICENSE。仓库不对整树统一授予 MIT。数据、AE、训练权重、生成信号的分发条件尚待确认。
 - **修正建议，供另行实验。** 冻结同一份带受试者/记录 ID 的划分，训练集独立拟合 scaler；保留少标签原始索引、伪标签的原始行号与权重来源。按同一标注预算重建 ECG、逐类记录 MAT 键与生成文件哈希，并同时报告全体与 Top-20 的评价。重新实验后再更新论文对照值。本次没有用这些修正替换历史行为。
 
-此次通过的是短流程、限定输入的数值对齐、一个历史分类器的预测重放，以及部分论文图表指标的独立重算。表 2–5 和完整五种子训练均未整体复现。
+## 服务器复验 · 2026-12-08
+
+在已连接的服务器工作区 `/root/BioDiff` 测试代码提交 `23753ec`。环境为 Python 3.8.10、PyTorch 2.4.1、RTX 3090。服务器沿用已有 Python 环境；上文的全新虚拟环境验证在本机完成。下列命令中的 `$BD_RUN` 是本次独立的输出目录 `/tmp/biodiff-server-nLmldq`。
+
+| 检查 | 实测结果 |
+|---|---|
+| 主流程 | 整理前后的两个提交各跑通一次 CPU 短流程。三个数据集的真实预处理、划分审计和历史预测指标汇总均运行成功。SleepEDF 的入口从现有 PT 开始。 |
+| 单类数据集 | 用每种数据集的 6 条输入对照整理前后的加载器，覆盖训练、预测和带缺失掩码的加载及数组导出。三个类均通过比较。 |
+| 生成器 | 对每种数据集的 L1、L2 和 weighted_focal_l1 各执行一次 GPU 反向传播和两步采样，9 个组合均产生有限损失及预期形状。固定输入的跨环境最大绝对差为去噪输出 1.79e-6、ASL 7.45e-9、反向一步 3.58e-7、分类 logits 1.49e-8，均通过上文容差。离散标签及伪标签完全一致。 |
+| 历史分类器 | 分别严格加载 Ours、1%、run1、seed 123 权重。三组测试真值均与存档逐条一致。CPU 重放预测匹配数为 Epilepsy 2300/2300、SleepEDF 8910/8910、ECG 18686/18687。ECG 在 CUDA 上用相同权重及 128 的批大小重算，18687/18687 一致。 |
+| 论文评估 | ECG 五类 QRS、SleepEDF 五阶段频带、癫痫病理 Notebook 均已用历史数据执行。图 7 另从存档逐例指标重算。全部 6 本 Notebook 的 76 个代码单元通过编译；focal-question 全本运行，另对四本 Tutorial 抽跑导入及评价单元。敏感性教程第 22、24 单元初次缺汇总表，放入原 sleep_loss_analyze/evaluation_results.csv 后，第 22–24 单元均执行成功。 |
+| 验证边界 | 30 个旧生成器检查点的 gate 参数缺失仍阻止原权重重放。教程的原轮数生成训练、全部敏感性网格和多种子分类训练未从头重跑。上文重算的图表和存档预测仍按各自证据解释。 |
+
+在仓库根目录执行的主要命令如下。审计与指标重算的参数示例见上文。比较脚本、完整标准输出及数值数组留在服务器的本次输出目录。
+
+```sh
+python verification/reference.py . generation classification "$BD_RUN/final-reference.npz"
+python -m compileall -q classification generation verification pipeline data_preprocess
+python "$BD_RUN/regression_check.py"
+```
